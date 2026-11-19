@@ -18,6 +18,9 @@ const SCOPE_SETTING: Record<ScopeKind, "calendar_scope" | "leave_scope"> = { cal
 export type Scope = (typeof SCOPES)[number];
 export const LEAVE_TYPES = ["sick", "personal", "vacation", "other"] as const;
 export type LeaveType = (typeof LEAVE_TYPES)[number];
+/** โควตารายคนแก้ได้เฉพาะลาพักร้อน / ลาอื่นๆ — ลาป่วย / ลากิจ ใช้ค่ามาตรฐานเท่ากันทุกคน (ค่าที่เคยตั้งรายคนไว้ไม่นับ) */
+export const QUOTA_OVERRIDE_TYPES = ["vacation", "other"] as const satisfies readonly LeaveType[];
+export const quotaOverridable = (type: string) => (QUOTA_OVERRIDE_TYPES as readonly string[]).includes(type);
 export const LEAVE_UNITS = ["full", "half_am", "half_pm", "hours"] as const;
 export type LeaveUnit = (typeof LEAVE_UNITS)[number];
 

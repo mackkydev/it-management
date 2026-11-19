@@ -846,7 +846,8 @@ model sessions {
 }
 
 model users {
-  fixed_assets_linked                                      fixed_assets[]            @relation("fixed_assets_linked_by")
+  holiday_announcements                                    holiday_announcements[]
+  fixed_assets_linked                                      fixed_assets[]             @relation("fixed_assets_linked_by")
   fixed_asset_sync_runs                                    fixed_asset_sync_runs[]
   repair_orders_sent                                       repair_orders[]            @relation("repair_orders_sent_by")
   repair_orders_received                                   repair_orders[]            @relation("repair_orders_received_by")
@@ -860,6 +861,9 @@ model users {
   policy_versions                                          policy_versions[]
   other_policies                                           other_policies[]
   other_policy_files                                       other_policy_files[]
+  knowledge_articles_created                               knowledge_articles[]       @relation("knowledge_articles_created_by")
+  knowledge_articles_updated                               knowledge_articles[]       @relation("knowledge_articles_updated_by")
+  knowledge_files                                          knowledge_files[]
   licenses_cancelled                                       licenses[]                 @relation("licenses_cancelled_byTousers")
   licenses_created                                         licenses[]                 @relation("licenses_created_byTousers")
   licenses_updated                                         licenses[]                 @relation("licenses_updated_byTousers")
@@ -1308,14 +1312,32 @@ model company_holidays {
 
 /// ปฏิทินวันหยุดแต่ละชุด (เช่น สำนักงานใหญ่ / สำนักงานโรงงาน) — สาขาเลือกใช้ 1 ชุด, ไม่เลือก = ชุดตั้งต้น (is_default)
 model holiday_calendars {
-  id               BigInt             @id @default(autoincrement())
-  name             String             @unique(map: "holiday_calendars_name_unique") @db.VarChar(100)
-  is_default       Boolean            @default(false)
-  sort_order       Int                @default(0) @db.SmallInt
-  created_at       DateTime?          @db.DateTime(0)
-  updated_at       DateTime?          @db.DateTime(0)
+  id               BigInt                  @id @default(autoincrement())
+  name             String                  @unique(map: "holiday_calendars_name_unique") @db.VarChar(100)
+  is_default       Boolean                 @default(false)
+  sort_order       Int                     @default(0) @db.SmallInt
+  created_at       DateTime?               @db.DateTime(0)
+  updated_at       DateTime?               @db.DateTime(0)
   company_holidays company_holidays[]
   branches         branches[]
+  announcements    holiday_announcements[]
+}
+
+/// ไฟล์ประกาศวันหยุดบริษัท (รูป / PDF) ต่อชุดปฏิทินวันหยุด + ปี — ผู้ใช้ทุกคนกดดูได้, ผู้จัดการอ่านเพื่อสร้างวันหยุด
+model holiday_announcements {
+  id            BigInt            @id @default(autoincrement())
+  calendar_id   BigInt
+  year          Int               @db.SmallInt
+  path          String            @db.VarChar(255)
+  original_name String            @db.VarChar(255)
+  mime          String            @db.VarChar(100)
+  size          Int
+  uploaded_by   BigInt?
+  created_at    DateTime?         @db.DateTime(0)
+  calendar      holiday_calendars @relation(fields: [calendar_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "holiday_announcements_calendar_id_foreign")
+  uploader      users?            @relation(fields: [uploaded_by], references: [id], onUpdate: Restrict, map: "holiday_announcements_uploaded_by_foreign")
+
+  @@index([calendar_id, year], map: "holiday_announcements_calendar_year_index")
 }
 
 /// โควตาวันลารายคนต่อปี (ไม่มี = ค่าตั้งต้นใน app_settings.leave_settings.quotas)
@@ -1545,13 +1567,13 @@ model vehicle_booking_extras {
 /// ยืมอุปกรณ์ IT (สินทรัพย์ที่เจ้าหน้าที่ IT ถือครอง) — จอง (reserved) → ส่งมอบ (on_loan) → รับคืน (returned) / ยกเลิก (cancelled)
 /// ช่วงเวลา = start_on + start_time ถึง end_on + end_time ("HH:MM" เวลาไทย) — on_loan เลยกำหนดคืน = เกินกำหนด (แจ้งเตือนวันละครั้ง overdue_notified_on)
 model equipment_loans {
-  id                  BigInt    @id @default(autoincrement())
-  uuid                String    @unique(map: "equipment_loans_uuid_unique") @db.Char(36)
+  id                   BigInt    @id @default(autoincrement())
+  uuid                 String    @unique(map: "equipment_loans_uuid_unique") @db.Char(36)
   /// NULL = คำขอที่เจ้าหน้าที่ IT ยังไม่เลือกเครื่อง (migration 20261213090000_loan_prepare_return)
-  asset_id            BigInt?
-  user_id             BigInt
-  department          String?   @db.VarChar(255)
-  purpose             String    @db.Text
+  asset_id             BigInt?
+  user_id              BigInt
+  department           String?   @db.VarChar(255)
+  purpose              String    @db.Text
   /// อุปกรณ์เสริมที่ให้ยืม (key ใน LOAN_ACCESSORIES) / ที่ตรวจรับคืนแล้ว
   accessories          Json?
   returned_accessories Json?
@@ -1559,27 +1581,27 @@ model equipment_loans {
   photos               Json?
   /// ผู้ยืมกดคืนเครื่อง (รอเจ้าหน้าที่ IT ยืนยันรับคืน)
   return_requested_at  DateTime? @db.DateTime(0)
-  note                String?   @db.Text
-  start_on            DateTime  @db.Date
-  start_time          String    @db.VarChar(5)
-  end_on              DateTime  @db.Date
-  end_time            String    @db.VarChar(5)
-  status              String    @default("reserved") @db.VarChar(20)
-  handed_out_at       DateTime? @db.DateTime(0)
-  handed_out_by       BigInt?
-  returned_at         DateTime? @db.DateTime(0)
-  returned_by         BigInt?
-  return_note         String?   @db.Text
-  overdue_notified_on DateTime? @db.Date
-  cancelled_at        DateTime? @db.DateTime(0)
-  cancelled_by        BigInt?
-  created_at          DateTime? @db.DateTime(0)
-  updated_at          DateTime? @db.DateTime(0)
-  assets              assets?   @relation(fields: [asset_id], references: [id], onUpdate: Restrict, map: "equipment_loans_asset_id_foreign")
-  users               users     @relation("equipment_loans_user", fields: [user_id], references: [id], onUpdate: Restrict, map: "equipment_loans_user_id_foreign")
-  handed_by_user      users?    @relation("equipment_loans_handed", fields: [handed_out_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "equipment_loans_handed_out_by_foreign")
-  returned_by_user    users?    @relation("equipment_loans_returned", fields: [returned_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "equipment_loans_returned_by_foreign")
-  cancelled_by_user   users?    @relation("equipment_loans_cancelled", fields: [cancelled_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "equipment_loans_cancelled_by_foreign")
+  note                 String?   @db.Text
+  start_on             DateTime  @db.Date
+  start_time           String    @db.VarChar(5)
+  end_on               DateTime  @db.Date
+  end_time             String    @db.VarChar(5)
+  status               String    @default("reserved") @db.VarChar(20)
+  handed_out_at        DateTime? @db.DateTime(0)
+  handed_out_by        BigInt?
+  returned_at          DateTime? @db.DateTime(0)
+  returned_by          BigInt?
+  return_note          String?   @db.Text
+  overdue_notified_on  DateTime? @db.Date
+  cancelled_at         DateTime? @db.DateTime(0)
+  cancelled_by         BigInt?
+  created_at           DateTime? @db.DateTime(0)
+  updated_at           DateTime? @db.DateTime(0)
+  assets               assets?   @relation(fields: [asset_id], references: [id], onUpdate: Restrict, map: "equipment_loans_asset_id_foreign")
+  users                users     @relation("equipment_loans_user", fields: [user_id], references: [id], onUpdate: Restrict, map: "equipment_loans_user_id_foreign")
+  handed_by_user       users?    @relation("equipment_loans_handed", fields: [handed_out_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "equipment_loans_handed_out_by_foreign")
+  returned_by_user     users?    @relation("equipment_loans_returned", fields: [returned_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "equipment_loans_returned_by_foreign")
+  cancelled_by_user    users?    @relation("equipment_loans_cancelled", fields: [cancelled_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "equipment_loans_cancelled_by_foreign")
 
   @@index([asset_id, start_on, end_on], map: "equipment_loans_asset_id_start_on_end_on_index")
   @@index([start_on, end_on], map: "equipment_loans_start_on_end_on_index")
@@ -2098,4 +2120,43 @@ model fixed_asset_sync_runs {
 
   @@index([started_at], map: "fixed_asset_sync_runs_started_at_index")
   @@index([triggered_by], map: "fixed_asset_sync_runs_triggered_by_index")
+}
+
+/// คลังความรู้ (เมนู Knowledge) — ขั้นตอนการแก้ไข = sections JSON แบบนโยบาย, กลุ่มปัญหา = dropdown_options list knowledge_group (ข้อความ)
+model knowledge_articles {
+  id         BigInt            @id @default(autoincrement())
+  title      String            @db.VarChar(200)
+  group_name String?           @db.VarChar(100)
+  symptom    String?           @db.Text
+  sections   Json
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime?         @db.DateTime(0)
+  updated_at DateTime?         @db.DateTime(0)
+  deleted_at DateTime?         @db.DateTime(0)
+  creator    users?            @relation("knowledge_articles_created_by", fields: [created_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "knowledge_articles_created_by_foreign")
+  updater    users?            @relation("knowledge_articles_updated_by", fields: [updated_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "knowledge_articles_updated_by_foreign")
+  files      knowledge_files[]
+
+  @@index([group_name], map: "knowledge_articles_group_name_index")
+  @@index([deleted_at], map: "knowledge_articles_deleted_at_index")
+  @@index([created_by], map: "knowledge_articles_created_by_index")
+  @@index([updated_by], map: "knowledge_articles_updated_by_index")
+}
+
+model knowledge_files {
+  id            BigInt             @id @default(autoincrement())
+  article_id    BigInt
+  original_name String             @db.VarChar(255)
+  path          String             @db.VarChar(255)
+  mime          String             @db.VarChar(100)
+  size          Int
+  uploaded_by   BigInt?
+  created_at    DateTime?          @db.DateTime(0)
+  updated_at    DateTime?          @db.DateTime(0)
+  article       knowledge_articles @relation(fields: [article_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "knowledge_files_article_id_foreign")
+  users         users?             @relation(fields: [uploaded_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "knowledge_files_uploaded_by_foreign")
+
+  @@index([article_id], map: "knowledge_files_article_id_index")
+  @@index([uploaded_by], map: "knowledge_files_uploaded_by_index")
 }

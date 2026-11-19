@@ -133,6 +133,7 @@ export const BUTTONS: { key: string; page: MessageKey; label: MessageKey; system
   { key: "btn:assets:export", page: "nav.assets", label: "permissions.buttons.assetExport", system: (u) => has(u, "assets.view_all") || has(u, "assets.create") || has(u, "assets.update") },
   { key: "btn:locations:create", page: "nav.locations", label: "permissions.buttons.locationCreate", system: perm("locations.manage") },
   { key: "btn:vendors:create", page: "nav.vendors", label: "permissions.buttons.vendorCreate", system: perm("vendors.manage") },
+  { key: "btn:knowledge:create", page: "nav.knowledge", label: "permissions.buttons.knowledgeCreate", system: perm("knowledge.manage") },
   { key: "btn:repair-orders:create", page: "nav.repairOrders", label: "permissions.buttons.repairOrderCreate", system: perm("repair_orders.manage") },
   { key: "btn:repair-orders:return", page: "nav.repairOrders", label: "permissions.buttons.repairOrderReturn", system: perm("repair_orders.manage") },
   { key: "btn:repair-orders:edit", page: "nav.repairOrders", label: "permissions.buttons.repairOrderEdit", system: perm("repair_orders.manage") },

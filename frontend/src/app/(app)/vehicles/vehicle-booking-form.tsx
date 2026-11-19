@@ -10,7 +10,7 @@ import { alert, btn, card, input, inputError, tone } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { localToday } from "@/lib/date";
 import type { Vehicle, VehicleBooking } from "@/lib/types";
-import { endAt, imageUrl, overlaps, periodText, primaryImage, startAt, TIME_OPTIONS, toneOf } from "./vehicle-utils";
+import { endAt, overlaps, periodText, startAt, TIME_OPTIONS, toneOf, vehicleImageSrc } from "./vehicle-utils";
 import { MasterDataSelect } from "@/components/master-data-select";
 
 type Field = keyof VehicleBookingValues;
@@ -353,14 +353,9 @@ export function VehicleBookingForm({
         <aside className={`h-fit overflow-hidden ${card}`}>
           {vehicle ? (
             <>
-              {primaryImage(vehicle) ? (
-                // eslint-disable-next-line @next/next/no-img-element -- รูปส่วนตัวผ่าน /files (ต้องมี cookie) ใช้ next/image ไม่ได้
-                <img src={imageUrl(vehicle.id, primaryImage(vehicle)!.id)} alt={vehicle.name} className="aspect-video w-full object-cover" />
-              ) : (
-                <div className="flex aspect-video items-center justify-center bg-subtle text-faint">
-                  <CarIcon width={40} height={40} />
-                </div>
-              )}
+              {/* ยังไม่อัปโหลดรูป = รูปตั้งต้น */}
+              {/* eslint-disable-next-line @next/next/no-img-element -- รูปส่วนตัวผ่าน /files (ต้องมี cookie) ใช้ next/image ไม่ได้ */}
+              <img src={vehicleImageSrc(vehicle)} alt={vehicle.name} className="aspect-video w-full bg-white object-cover" />
               <div className="space-y-1.5 p-4 text-sm">
                 <p className="font-semibold">
                   {vehicle.name}

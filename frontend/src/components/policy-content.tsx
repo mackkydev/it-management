@@ -105,8 +105,8 @@ export function PolicyContent({ sections, files, previous }: { sections: PolicyS
 }
 
 /** หัวข้อแบบกดเปิดอ่าน (accordion) อ่านอย่างเดียว — นโยบายอื่นๆ / นโยบายที่ยอมรับแล้ว */
-export function PolicySectionAccordion({ sections, changes, idPrefix }: { sections: PolicySection[]; changes?: SectionChange[]; idPrefix: string }) {
-  const [open, setOpen] = useState<Set<number>>(() => new Set(sections.length === 1 ? [0] : []));
+export function PolicySectionAccordion({ sections, changes, idPrefix, openAll = false }: { sections: PolicySection[]; changes?: SectionChange[]; idPrefix: string; /** เปิดทุกหัวข้อตั้งแต่แรก (ขั้นตอนในคลังความรู้) */ openAll?: boolean }) {
+  const [open, setOpen] = useState<Set<number>>(() => new Set(openAll ? sections.map((_, i) => i) : sections.length === 1 ? [0] : []));
   const [seen, setSeen] = useState<Set<number>>(() => new Set());
   const toggle = (i: number) => {
     setOpen((s) => {

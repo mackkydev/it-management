@@ -1,4 +1,4 @@
-import { fromMin, toMin } from "@/lib/booking";
+import { fromMin, primaryImage as firstImage, toMin } from "@/lib/booking";
 import type { VehicleBooking } from "@/lib/types";
 
 export { primaryImage, shiftDay, toMin, toneOf } from "@/lib/booking";
@@ -7,6 +7,14 @@ export { primaryImage, shiftDay, toMin, toneOf } from "@/lib/booking";
 export const TIME_OPTIONS: string[] = [...Array.from({ length: 48 }, (_, i) => fromMin(i * 30)), "23:59"];
 
 export const imageUrl = (vehicleId: number, imageId: number) => `/files/vehicles/${vehicleId}/images/${imageId}`;
+
+/** รูปตั้งต้นเมื่อรถยังไม่มีรูป (public/images/vehicle-default.jpg) */
+export const DEFAULT_VEHICLE_IMAGE = "/images/vehicle-default.jpg";
+/** รูปหลักของรถ — ยังไม่อัปโหลดรูป = รูปตั้งต้น */
+export const vehicleImageSrc = (v: { id: number; images: { id: number; is_primary: boolean }[] }) => {
+  const img = firstImage(v);
+  return img ? imageUrl(v.id, img.id) : DEFAULT_VEHICLE_IMAGE;
+};
 
 type Span = Pick<VehicleBooking, "start_on" | "start_time" | "end_on" | "end_time">;
 export const startAt = (b: Span) => `${b.start_on} ${b.start_time}`;

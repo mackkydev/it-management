@@ -57,6 +57,8 @@ const LISTS: Record<string, ListConfig> = {
   },
   // ประเภท Vendor = vendors.vendor_type
   vendor_type: { ...textColumn("vendors", "vendor_type"), max: 100, quickAdd: [], manage: "vendors.manage" },
+  // กลุ่มของปัญหา (คลังความรู้) = knowledge_articles.group_name
+  knowledge_group: { ...textColumn("knowledge_articles", "group_name"), max: 100, quickAdd: [], manage: "knowledge.manage" },
   vehicle_purpose: { ...textColumn("vehicle_bookings", "purpose"), max: 100, quickAdd: [], manage: "vehicle.manage" },
   // ประเภทรถ / เชื้อเพลิง = vehicles.vehicle_type / fuel_type (ตาราง vehicles ไม่มี deleted_at)
   vehicle_type: {

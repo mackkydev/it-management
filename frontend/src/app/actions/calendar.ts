@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getI18n } from "@/i18n/server";
 import { toActionResult, type ActionResult } from "@/lib/action-result";
 import { ApiError, apiFetch } from "@/lib/api";
-import type { CalendarItem, CalendarScope, LeaveRequest, LeaveSettings, LeaveType, TicketDetail } from "@/lib/types";
+import type { CalendarItem, CalendarScope, HolidayAnnouncement, LeaveRequest, LeaveSettings, LeaveType, TicketDetail } from "@/lib/types";
 
 export type CalendarResult = ActionResult;
 const UUID_RE = /^[0-9a-f-]{36}$/i;
@@ -268,6 +268,67 @@ export async function importHolidays(form: FormData): Promise<HolidayImportResul
       return { ok: false, message: b.message ?? t("common.saveFailed"), rows: b.rows ?? [] };
     }
     return { ok: false, message: (await toActionResult(e)).message ?? t("common.saveFailed"), rows: [] };
+  }
+}
+
+/* ---------------------------------------------------------------- ประกาศวันหยุด (รูป / PDF) */
+
+export type AnnouncementRead = { ok: true; announcement: HolidayAnnouncement; items: { date: string; name: string }[]; textFound: boolean } | { ok: false; message: string };
+
+type ReadBody = { data: { announcement: HolidayAnnouncement; items: { date: string; name: string }[]; text_found: boolean } };
+const readResult = (r: ReadBody): AnnouncementRead => ({ ok: true, announcement: r.data.announcement, items: r.data.items, textFound: r.data.text_found });
+
+/** อัปโหลดประกาศ (multipart: file, calendar_id, year) — เก็บไว้ให้ทุกคนกดดู + อ่านวันหยุดจากไฟล์ */
+export async function uploadHolidayAnnouncement(form: FormData): Promise<AnnouncementRead> {
+  const { t } = await getI18n();
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size === 0) return { ok: false, message: t("holidays.announcements.fileRequired") };
+  const body = new FormData();
+  body.set("file", file, file.name);
+  body.set("year", String(Number(form.get("year")) || ""));
+  if (Number(form.get("calendar_id"))) body.set("calendar_id", String(Number(form.get("calendar_id"))));
+  try {
+    const res = readResult(await apiFetch<ReadBody>("/holidays/announcements", { method: "POST", body }));
+    revalidatePath("/holidays");
+    return res;
+  } catch (e) {
+    const r = await toActionResult(e);
+    return { ok: false, message: (r.errors ? Object.values(r.errors)[0] : undefined) ?? r.message ?? t("common.saveFailed") };
+  }
+}
+
+/** อ่านวันหยุดจากประกาศที่อัปโหลดไว้แล้วอีกครั้ง */
+export async function readHolidayAnnouncement(id: number): Promise<AnnouncementRead> {
+  const { t } = await getI18n();
+  try {
+    return readResult(await apiFetch<ReadBody>(`/holidays/announcements/${Number(id)}/extract`, { method: "POST" }));
+  } catch (e) {
+    return { ok: false, message: (await toActionResult(e)).message ?? t("common.saveFailed") };
+  }
+}
+
+export async function deleteHolidayAnnouncement(id: number): Promise<CalendarResult> {
+  try {
+    await apiFetch(`/holidays/announcements/${Number(id)}`, { method: "DELETE" });
+  } catch (e) {
+    return toActionResult(e);
+  }
+  revalidatePath("/holidays");
+  return { ok: true };
+}
+
+/** สร้างวันหยุดหลายวันจากรายการที่ตรวจแล้ว (วันที่มีอยู่ = อัปเดตชื่อ) */
+export async function saveHolidaysBulk(calendarId: number | null, items: { date: string; name: string }[]): Promise<CalendarResult & { created?: number; updated?: number }> {
+  try {
+    const res = await apiFetch<{ data: { created: number; updated: number } }>("/holidays/bulk", {
+      method: "POST",
+      body: JSON.stringify({ items: items.map((i) => ({ date: i.date, name: i.name.trim() })), ...(calendarId ? { calendar_id: Number(calendarId) } : {}) }),
+    });
+    revalidatePath("/holidays");
+    revalidatePath("/calendar");
+    return { ok: true, ...res.data };
+  } catch (e) {
+    return toActionResult(e);
   }
 }
 

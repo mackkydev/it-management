@@ -15,13 +15,14 @@ import { editableGroupKeys, keepLockedGroups } from "../services/access-control.
 import { canFor, scopeOf, scopeWhere } from "../services/manage-scope.js";
 import { audit } from "../services/audit.js";
 import {
-  allowedScopes, busyOf, calendarItems, datesBetween, findUserByCalendarToken, holidayCalendarFor, leaveDays, weekdayRuns, leaveSettings, LEAVE_TYPES, LEAVE_UNITS, maxScope,
+  allowedScopes, busyOf, calendarItems, datesBetween, findUserByCalendarToken, holidayCalendarFor, leaveDays, weekdayRuns, leaveSettings, LEAVE_TYPES, QUOTA_OVERRIDE_TYPES, quotaOverridable, LEAVE_UNITS, maxScope,
   scopeSettings, SCOPES, toIcs, type LeaveSettings, type LeaveType, type LeaveUnit, type Scope,
 } from "../services/calendar.js";
 import { markNoticesRead, notifyUsers } from "../services/notifications.js";
 import { activeSignature, readSignature, requireSignature } from "../services/signatures.js";
 import { putSetting } from "../services/settings.js";
-import { readStored, storeUploadIn } from "../services/ticket-files.js";
+import { deleteStored, readStored, storeUploadIn } from "../services/ticket-files.js";
+import { ANNOUNCEMENT_MAX_BYTES, ANNOUNCEMENT_MIMES, announcementText, parseHolidays } from "../services/holiday-announcements.js";
 
 /**
  * ปฏิทิน + การลา + วันหยุดบริษัท + กิจกรรม + iCal
@@ -345,7 +346,7 @@ export async function balanceOf(userId: number, year: number, settings: LeaveSet
     [userId, ...yearRange(year)],
   );
   return LEAVE_TYPES.map((type) => {
-    const override = overrides.find((o) => o.leave_type === type);
+    const override = quotaOverridable(type) ? overrides.find((o) => o.leave_type === type) : undefined;
     const quota = override ? Number(override.days) : settings.quotas[type];
     const approved = Number(used.find((x) => x.leave_type === type && x.status === "approved")?.total ?? 0);
     const pending = Number(used.find((x) => x.leave_type === type && x.status === "pending")?.total ?? 0);
@@ -593,8 +594,8 @@ calendarRoutes.get("/leave/quotas", async (req, res) => {
   const f = await validate(req.input, { year: ["required", "integer", "min:2000", "max:2100"] }, { locale: req.locale });
   const scope = await scopeWhere(me(req), "holidays.manage", "u.branch_id");
   const rows = await select<{ user_id: number; name: string; leave_type: string; days: string }>(
-    `SELECT q.user_id, u.name, q.leave_type, q.days FROM leave_quota_overrides q JOIN users u ON u.id = q.user_id WHERE q.year = ? AND ${scope.sql} ORDER BY u.name, q.leave_type`,
-    [int(f.year), ...scope.params],
+    `SELECT q.user_id, u.name, q.leave_type, q.days FROM leave_quota_overrides q JOIN users u ON u.id = q.user_id WHERE q.year = ? AND q.leave_type IN (?) AND ${scope.sql} ORDER BY u.name, q.leave_type`,
+    [int(f.year), [...QUOTA_OVERRIDE_TYPES], ...scope.params],
   );
   res.json({ data: rows.map((r) => ({ user: { id: Number(r.user_id), name: r.name }, leave_type: r.leave_type, days: Number(r.days) })) });
 });
@@ -607,7 +608,7 @@ calendarRoutes.put("/leave/quotas", async (req, res) => {
     {
       user_id: ["required", "integer"],
       year: ["required", "integer", "min:2000", "max:2100"],
-      leave_type: ["required", `in:${LEAVE_TYPES.join(",")}`],
+      leave_type: ["required", `in:${QUOTA_OVERRIDE_TYPES.join(",")}`],
       days: ["nullable", "numeric", "min:0", "max:365"],
     },
     { locale: req.locale },
@@ -807,7 +808,7 @@ calendarRoutes.get("/holidays", async (req, res) => {
   res.json({
     data: rows.map((r) => ({ id: Number(r.id), date: dateOnly(r.date), name: r.name, calendar_id: calendarId })),
     // can_manage = แก้วันหยุดของชุดนี้ได้ · can_manage_all = ตั้งค่าการลา / ชุดวันหยุด (ขอบเขตทุกสาขา)
-    meta: { year, calendar_id: calendarId, calendars, can_manage: calendarId ? await managesCalendar(me(req), calendarId) : false, can_manage_all: await managesAll(me(req)) },
+    meta: { year, calendar_id: calendarId, calendars, announcements: calendarId ? await announcementsOf(calendarId, year) : [], can_manage: calendarId ? await managesCalendar(me(req), calendarId) : false, can_manage_all: await managesAll(me(req)) },
   });
 });
 
@@ -959,6 +960,139 @@ calendarRoutes.post("/holidays/import", async (req, res) => {
     }
   });
   await audit(req, { action: "holiday.imported", subjectType: "company_holiday", after: { created, updated } });
+  res.json({ data: { created, updated } });
+});
+
+/* ---------------------------------------------------------------- ประกาศวันหยุด (รูป / PDF) */
+
+interface AnnouncementRow {
+  id: number;
+  calendar_id: number;
+  year: number;
+  path: string;
+  original_name: string;
+  mime: string;
+  size: number;
+  uploaded_by: number | null;
+  uploader_name?: string | null;
+  created_at: string | null;
+}
+const announcementJson = (r: AnnouncementRow) => ({
+  id: Number(r.id),
+  calendar_id: Number(r.calendar_id),
+  year: Number(r.year),
+  name: r.original_name,
+  mime: r.mime,
+  size: Number(r.size),
+  uploaded_by: r.uploader_name ?? null,
+  created_at: iso(r.created_at),
+});
+const ANNOUNCEMENT_SELECT = "SELECT a.*, u.name AS uploader_name FROM holiday_announcements a LEFT JOIN users u ON u.id = a.uploaded_by";
+async function findAnnouncement(req: Request): Promise<AnnouncementRow> {
+  const id = /^\d+$/.test(String(req.params.id)) ? Number(req.params.id) : 0;
+  const row = id ? await first<AnnouncementRow>(`${ANNOUNCEMENT_SELECT} WHERE a.id = ?`, [id]) : null;
+  if (!row) throw notFound();
+  return row;
+}
+/** ประกาศของชุด + ปี (ทุกคนดูได้ — แนบใน GET /holidays meta) */
+const announcementsOf = async (calendarId: number, year: number) =>
+  (await select<AnnouncementRow>(`${ANNOUNCEMENT_SELECT} WHERE a.calendar_id = ? AND a.year = ? ORDER BY a.id DESC`, [calendarId, year])).map(announcementJson);
+
+/**
+ * POST /holidays/announcements (multipart: file, calendar_id, year) — อัปโหลดประกาศ (รูป jpg/png/webp หรือ PDF ≤ 10MB)
+ * เก็บไว้ให้ผู้ใช้กดดู + อ่านวันหยุดจากไฟล์ทันที (items ให้หน้าเว็บตรวจ/แก้ แล้วสร้างด้วย POST /holidays/bulk)
+ */
+calendarRoutes.post("/holidays/announcements", async (req, res) => {
+  const u = me(req);
+  authorize(manages(u));
+  const f = await validate(req.input, { year: ["required", "integer", "min:2000", "max:2100"] }, { locale: req.locale });
+  const calendarId = await calendarParam(req, req.input.calendar_id);
+  await assertCalendar(req, calendarId);
+  const file = req.input.file;
+  if (!(file instanceof UploadedFile)) throw ValidationError.withMessages({ file: t(req, "eam.holiday.no_file") });
+  if (!ANNOUNCEMENT_MIMES.includes(file.mime)) throw ValidationError.withMessages({ file: t(req, "eam.holiday.announcement_type") });
+  if (file.size > ANNOUNCEMENT_MAX_BYTES) throw ValidationError.withMessages({ file: t(req, "eam.holiday.announcement_size", { mb: ANNOUNCEMENT_MAX_BYTES / 1024 / 1024 }) });
+  const stored = await storeUploadIn(`holidays/announcements/${calendarId}`, file);
+  const id = await insert("holiday_announcements", { calendar_id: calendarId, year: int(f.year), ...stored, uploaded_by: u.id, created_at: nowDb() });
+  const row = (await first<AnnouncementRow>(`${ANNOUNCEMENT_SELECT} WHERE a.id = ?`, [id]))!;
+  await audit(req, { action: "holiday.announcement_uploaded", subjectType: "holiday_announcement", subjectId: id, after: { calendar_id: calendarId, year: int(f.year), name: stored.original_name } });
+  const text = await announcementText(file.buffer as Buffer, file.mime);
+  res.status(201).json({ data: { announcement: announcementJson(row), items: parseHolidays(text, int(f.year)!), text_found: text.trim() !== "" } });
+});
+
+/** POST /holidays/announcements/:id/extract — อ่านวันหยุดจากประกาศที่อัปโหลดไว้แล้วอีกครั้ง */
+calendarRoutes.post("/holidays/announcements/:id/extract", async (req, res) => {
+  authorize(manages(me(req)));
+  const row = await findAnnouncement(req);
+  await assertCalendar(req, Number(row.calendar_id));
+  const stored = await readStored(row.path);
+  const text = await announcementText(stored.data, row.mime);
+  res.json({ data: { announcement: announcementJson(row), items: parseHolidays(text, Number(row.year)), text_found: text.trim() !== "" } });
+});
+
+/** GET /holidays/announcements/:id — ไฟล์ประกาศ (ผู้ใช้ทุกคนที่ login ดูได้ เหมือนรายการวันหยุด) */
+calendarRoutes.get("/holidays/announcements/:id", async (req, res) => {
+  const row = await findAnnouncement(req);
+  const stored = await readStored(row.path);
+  const ascii = row.original_name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  res.setHeader("Content-Type", row.mime);
+  res.setHeader("Content-Disposition", `inline; filename="${ascii}"; filename*=utf-8''${encodeURIComponent(row.original_name)}`);
+  res.send(stored.data);
+});
+
+/** DELETE /holidays/announcements/:id — ลบประกาศ (วันหยุดที่สร้างไปแล้วคงเดิม) */
+calendarRoutes.delete("/holidays/announcements/:id", async (req, res) => {
+  authorize(manages(me(req)));
+  const row = await findAnnouncement(req);
+  await assertCalendar(req, Number(row.calendar_id));
+  await exec("DELETE FROM holiday_announcements WHERE id = ?", [row.id]);
+  await deleteStored(row.path).catch(() => undefined);
+  await audit(req, { action: "holiday.announcement_deleted", subjectType: "holiday_announcement", subjectId: row.id, before: announcementJson(row) });
+  res.status(204).end();
+});
+
+/**
+ * POST /holidays/bulk { calendar_id, items: [{ date, name }] } — สร้างวันหยุดหลายวันพร้อมกัน (จากรายการที่อ่านจากประกาศ)
+ * วันที่มีอยู่แล้วในชุด = อัปเดตชื่อ (เหมือนนำเข้า Excel), ผิดแม้รายการเดียว = ไม่บันทึกเลย
+ */
+calendarRoutes.post("/holidays/bulk", async (req, res) => {
+  const u = me(req);
+  authorize(manages(u));
+  const calendarId = await calendarParam(req, req.input.calendar_id);
+  await assertCalendar(req, calendarId);
+  const raw = Array.isArray(req.input.items) ? (req.input.items as unknown[]) : [];
+  if (!raw.length || raw.length > 100) throw ValidationError.withMessages({ items: t(req, "eam.asset_import.empty") });
+  const errors: Record<string, string> = {};
+  const items: { date: string; name: string }[] = [];
+  const seen = new Set<string>();
+  raw.forEach((it, i) => {
+    const o = (it ?? {}) as Record<string, unknown>;
+    const date = typeof o.date === "string" ? o.date : "";
+    const name = typeof o.name === "string" ? o.name.trim() : "";
+    if (!DATE.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) errors[`items.${i}.date`] = t(req, "eam.holiday.date_invalid");
+    else if (seen.has(date)) errors[`items.${i}.date`] = t(req, "eam.holiday.duplicate");
+    if (!name) errors[`items.${i}.name`] = t(req, "eam.holiday.name_required");
+    else if (name.length > 255) errors[`items.${i}.name`] = t(req, "eam.asset_import.too_long", { column: t(req, "eam.holiday.col_name"), max: 255 });
+    seen.add(date);
+    items.push({ date, name });
+  });
+  if (Object.keys(errors).length) throw ValidationError.withMessages(errors);
+  let created = 0;
+  let updated = 0;
+  await transaction(async () => {
+    const now = nowDb();
+    for (const r of items) {
+      const found = await first<{ id: number }>("SELECT id FROM company_holidays WHERE calendar_id = ? AND date = ?", [calendarId, r.date]);
+      if (found) {
+        await update("company_holidays", { name: r.name, updated_at: now }, "id = ?", [found.id]);
+        updated++;
+      } else {
+        await insert("company_holidays", { calendar_id: calendarId, date: r.date, name: r.name, created_by: u.id, created_at: now, updated_at: now });
+        created++;
+      }
+    }
+  });
+  await audit(req, { action: "holiday.imported", subjectType: "company_holiday", after: { calendar_id: calendarId, created, updated, source: "announcement" } });
   res.json({ data: { created, updated } });
 });
 

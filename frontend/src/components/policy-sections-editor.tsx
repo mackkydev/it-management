@@ -19,6 +19,7 @@ export function PolicySectionsEditor({
   locked = false,
   disabled = false,
   actions,
+  labels,
 }: {
   sections: PolicySection[];
   onChange: (next: PolicySection[] | ((prev: PolicySection[]) => PolicySection[])) => void;
@@ -28,6 +29,8 @@ export function PolicySectionsEditor({
   /** ระหว่างบันทึก */
   disabled?: boolean;
   actions?: ReactNode;
+  /** ข้อความแทนของนโยบาย (เช่น ขั้นตอนการแก้ไขในคลังความรู้) */
+  labels?: { legend: string; item: (n: number) => string; body: string; add: string; empty: string };
 }) {
   const { t } = useI18n();
   const patch = (i: number, v: Partial<PolicySection>) => onChange((s) => s.map((x, j) => (j === i ? { ...x, ...v } : x)));
@@ -41,12 +44,12 @@ export function PolicySectionsEditor({
 
   return (
     <fieldset disabled={locked || disabled} className="space-y-3 disabled:opacity-60">
-      <legend className="mb-2 text-sm font-medium">{t("settingsPage.policy.sections")}</legend>
-      {sections.length === 0 && <p className="text-sm text-muted">{t("settingsPage.policy.empty")}</p>}
+      <legend className="mb-2 text-sm font-medium">{labels?.legend ?? t("settingsPage.policy.sections")}</legend>
+      {sections.length === 0 && <p className="text-sm text-muted">{labels?.empty ?? t("settingsPage.policy.empty")}</p>}
       {sections.map((s, i) => (
         <div key={i} className="space-y-2 rounded-xl p-3 ring-1 ring-line">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-muted">{t("settingsPage.policy.sectionTitle", { n: i + 1 })}</span>
+            <span className="text-xs font-medium text-muted">{labels?.item(i + 1) ?? t("settingsPage.policy.sectionTitle", { n: i + 1 })}</span>
             <span className="flex-1" />
             <Tooltip label={t("settingsPage.policy.moveUp")}>
               <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t("settingsPage.policy.moveUp")} className={`${btn.secondary} ${btn.sm} h-8 px-2`}>
@@ -72,7 +75,7 @@ export function PolicySectionsEditor({
                 patch(i, { title: e.target.value });
                 onClearError(`sections.${i}.title`);
               }}
-              aria-label={t("settingsPage.policy.sectionTitle", { n: i + 1 })}
+              aria-label={labels?.item(i + 1) ?? t("settingsPage.policy.sectionTitle", { n: i + 1 })}
               className={`${input} font-medium ${errors[`sections.${i}.title`] ? inputError : ""}`}
             />
             {err(`sections.${i}.title`)}
@@ -86,8 +89,8 @@ export function PolicySectionsEditor({
                 patch(i, { body: e.target.value });
                 onClearError(`sections.${i}.body`);
               }}
-              aria-label={t("settingsPage.policy.sectionBody")}
-              placeholder={t("settingsPage.policy.sectionBody")}
+              aria-label={(labels?.body ?? t("settingsPage.policy.sectionBody"))}
+              placeholder={(labels?.body ?? t("settingsPage.policy.sectionBody"))}
               className={`${input} ${errors[`sections.${i}.body`] ? inputError : ""}`}
             />
             {err(`sections.${i}.body`)}
@@ -106,7 +109,7 @@ export function PolicySectionsEditor({
             className={`${btn.secondary} ${btn.sm}`}
           >
             <PlusIcon width={14} height={14} />
-            {t("settingsPage.policy.add")}
+            {labels?.add ?? t("settingsPage.policy.add")}
           </button>
           {actions}
         </div>

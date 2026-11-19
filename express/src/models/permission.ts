@@ -21,6 +21,7 @@ export const MODULES = [
   { key: "it_jobs", group: "tickets", name_th: "งานฝ่าย IT (คิวงาน)", name_en: "IT jobs (queue)" },
   { key: "repair_orders", group: "tickets", name_th: "รายการส่งซ่อม", name_en: "Repair orders" },
   { key: "kpi", group: "tickets", name_th: "KPI ฝ่าย IT", name_en: "IT KPI" },
+  { key: "knowledge", group: "tickets", name_th: "คลังความรู้ (Knowledge)", name_en: "Knowledge base" },
   { key: "vault", group: "it_data", name_th: "คลังบัญชี/รหัสผ่าน", name_en: "Credential vault" },
   { key: "contracts", group: "it_data", name_th: "สัญญา vendor", name_en: "Vendor contracts" },
   { key: "announcements", group: "it_data", name_th: "ประกาศหน้า login", name_en: "Login announcements" },
@@ -86,6 +87,9 @@ const DEFS: Def[] = [
   // รายการส่งซ่อม — ลิงก์จากประวัติใบแจ้งงานเปิดได้เฉพาะผู้มี repair_orders.view (ฝ่าย IT)
   { key: "repair_orders.view", module: "repair_orders", action: "view", name_th: "ดูรายการส่งซ่อม", name_en: "View repair orders", defaults: IT },
   { key: "repair_orders.manage", module: "repair_orders", action: "manage", name_th: "บันทึกการส่งซ่อม / รับเครื่องคืน", name_en: "Record sending for repair / receiving back", defaults: IT },
+  // คลังความรู้ — วิธีแก้ปัญหาแบ่งเป็นขั้นตอน (routes/knowledge.ts)
+  { key: "knowledge.view", module: "knowledge", action: "view", name_th: "ดูคลังความรู้ (Knowledge)", name_en: "View the knowledge base", defaults: IT },
+  { key: "knowledge.manage", module: "knowledge", action: "manage", name_th: "เพิ่ม / แก้ไข / ลบเรื่องในคลังความรู้ และกลุ่มของปัญหา", name_en: "Add / edit / delete knowledge articles and problem groups", defaults: IT },
   { key: "vendors.manage", module: "vendors", action: "manage", name_th: "จัดการข้อมูล Vendor", name_en: "Manage vendors", defaults: IT },
   { key: "kpi.view_all", module: "kpi", action: "view", name_th: "ดู KPI ของทุกคน", name_en: "View everyone's KPI", defaults: [] }, // หัวหน้า IT = ผู้ดูแลระบบสูงสุด (ผ่านทุกสิทธิ์) — ผู้ดูแลระบบเห็นแค่ของตัวเอง
   { key: "kpi.use", module: "kpi", action: "create", name_th: "บันทึก/ดู KPI ของตัวเอง", name_en: "Record / view own KPI", defaults: IT },

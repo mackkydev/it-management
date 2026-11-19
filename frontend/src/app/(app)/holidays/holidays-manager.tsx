@@ -21,7 +21,8 @@ import { ResultToast } from "@/components/toast";
 import { alert, btn, card, input, inputError, table, tone } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { localToday } from "@/lib/date";
-import { LEAVE_TYPES, type CompanyHoliday, type HolidayCalendar, type LeaveSettings, type LeaveType, type UserOption } from "@/lib/types";
+import { HolidayAnnouncements } from "./holiday-announcements";
+import { LEAVE_TYPES, QUOTA_OVERRIDE_TYPES, type CompanyHoliday, type HolidayAnnouncement, type HolidayCalendar, type LeaveSettings, type LeaveType, type UserOption } from "@/lib/types";
 
 type Tab = "list" | "settings" | "quotas";
 const TAB_CLS = (active: boolean) =>
@@ -38,6 +39,7 @@ export function HolidaysManager({
   holidays,
   calendars,
   calendarId,
+  announcements,
   settings,
   quotas,
   canManage,
@@ -48,6 +50,8 @@ export function HolidaysManager({
   holidays: CompanyHoliday[];
   calendars: HolidayCalendar[];
   calendarId: number | null;
+  /** ไฟล์ประกาศวันหยุดของชุด + ปีที่เปิดอยู่ (ทุกคนกดดูได้) */
+  announcements: HolidayAnnouncement[];
   settings: LeaveSettings | null;
   canEdit: boolean;
   canManageAll: boolean;
@@ -85,6 +89,7 @@ export function HolidaysManager({
           </div>
         )}
       </div>
+      {tab === "list" && <HolidayAnnouncements announcements={announcements} calendarId={calendarId} year={year} canManage={canEdit} />}
       {tab === "list" && <HolidayList year={year} holidays={holidays} calendars={calendars} calendarId={calendarId} yearText={yearText} canManage={canEdit} canManageAll={canManageAll} />}
       {tab === "settings" && settings && canManageAll && (
         <LeaveSettingsForm
@@ -563,12 +568,12 @@ function QuotaEditor({
     setFound([]);
     setQuery("");
     setSaved("");
-    setValues(Object.fromEntries(LEAVE_TYPES.map((k) => [k, String(quotas.find((q) => q.user.id === u.id && q.leave_type === k)?.days ?? "")])) as Record<LeaveType, string>);
+    setValues(Object.fromEntries(QUOTA_OVERRIDE_TYPES.map((k) => [k, String(quotas.find((q) => q.user.id === u.id && q.leave_type === k)?.days ?? "")])) as Record<LeaveType, string>);
   };
   const save = () =>
     user &&
     start(async () => {
-      for (const k of LEAVE_TYPES) await saveLeaveQuota(user.id, year, k, values[k]);
+      for (const k of QUOTA_OVERRIDE_TYPES) await saveLeaveQuota(user.id, year, k, values[k]);
       setSaved(t("holidays.quotaSaved"));
     });
   return (
@@ -610,8 +615,8 @@ function QuotaEditor({
       {user && (
         <div className="space-y-3 rounded-xl p-4 ring-1 ring-line">
           <p className="font-medium">{user.name}</p>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {LEAVE_TYPES.map((k) => (
+          <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+            {QUOTA_OVERRIDE_TYPES.map((k) => (
               <label key={k} className="text-sm">
                 <span className="mb-1 block font-medium">{t(`leave.types.${k}`)}</span>
                 <input

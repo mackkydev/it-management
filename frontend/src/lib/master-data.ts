@@ -20,6 +20,7 @@ export const MASTER_DATA = {
   meeting_equipment: { href: "/dropdowns?tab=meeting_equipment", perm: "meeting.rooms", label: "dropdowns.tabs.meeting_equipment" },
   zoom_account: { href: "/dropdowns?tab=zoom_account", perm: "zoom.manage", label: "dropdowns.tabs.zoom_account" },
   vendor_type: { href: "/dropdowns?tab=vendor_type", perm: "vendors.manage", label: "dropdowns.tabs.vendor_type" },
+  knowledge_group: { href: "/dropdowns?tab=knowledge_group", perm: "knowledge.manage", label: "dropdowns.tabs.knowledge_group" },
   vehicle_purpose: { href: "/dropdowns?tab=vehicle_purpose", perm: "vehicle.manage", label: "dropdowns.tabs.vehicle_purpose" },
   vehicle_extra: { href: "/dropdowns?tab=vehicle_extra", perm: "vehicle.manage", label: "dropdowns.tabs.vehicle_extra" },
   vehicle_type: { href: "/dropdowns?tab=vehicle_type", perm: "vehicle.manage", label: "dropdowns.tabs.vehicle_type" },

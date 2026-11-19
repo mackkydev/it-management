@@ -267,6 +267,13 @@ export const FileTextIcon = (p: P) => (
   </Icon>
 );
 
+export const BookIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+    <path d="M9 7h6M9 11h4" />
+  </Icon>
+);
+
 export const BuildingIcon = (p: P) => (
   <Icon {...p}>
     <rect x="4" y="2" width="16" height="20" rx="2" />

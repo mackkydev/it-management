@@ -9,7 +9,7 @@ import { getI18n } from "@/i18n/server";
 import { apiFetch } from "@/lib/api";
 import { getAccess, getCurrentUser, has } from "@/lib/auth";
 import type { Vehicle } from "@/lib/types";
-import { imageUrl, primaryImage } from "../vehicle-utils";
+import { vehicleImageSrc } from "../vehicle-utils";
 import { DeleteVehicleButton } from "./vehicle-actions";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -48,19 +48,14 @@ export default async function VehicleManagePage({ searchParams }: PageProps<"/ve
       {vehicles.length === 0 ? (
         <div className={`p-10 text-center text-muted ${card}`}>{t("vehicle.manage.empty")}</div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:grid-cols-4">
           {vehicles.map((v) => {
-            const img = primaryImage(v);
             return (
               <article key={v.id} className={`flex flex-col overflow-hidden ${card} ${v.is_active ? "" : "opacity-70"}`}>
-                {img ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- รูปส่วนตัวผ่าน /files (ต้องมี cookie) ใช้ next/image ไม่ได้
-                  <img src={imageUrl(v.id, img.id)} alt={v.name} className="aspect-video w-full object-cover" />
-                ) : (
-                  <div className="flex aspect-video items-center justify-center bg-subtle text-faint">
-                    <CarIcon width={40} height={40} />
-                  </div>
-                )}
+                {/* ยังไม่อัปโหลดรูป = รูปตั้งต้น */}
+                {/* eslint-disable-next-line @next/next/no-img-element -- รูปส่วนตัวผ่าน /files (ต้องมี cookie) ใช้ next/image ไม่ได้ */}
+                <img src={vehicleImageSrc(v)} alt={v.name} className="aspect-square w-full bg-white object-cover" />
+
                 <div className="flex flex-1 flex-col gap-2 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <h2 className="font-semibold">

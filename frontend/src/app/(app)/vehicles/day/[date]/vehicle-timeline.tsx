@@ -10,7 +10,7 @@ import { IDLE_TONE } from "@/lib/booking";
 import { localToday } from "@/lib/date";
 import type { Vehicle, VehicleBooking } from "@/lib/types";
 import { VehicleDialog } from "../../vehicle-dialog";
-import { imageUrl, primaryImage, segmentOf, toneOf } from "../../vehicle-utils";
+import { segmentOf, toneOf, vehicleImageSrc } from "../../vehicle-utils";
 
 const noopSubscribe = () => () => {};
 const minutesNow = () => {
@@ -101,17 +101,11 @@ export function VehicleTimeline({
           <p className="text-sm font-medium text-muted">{t("vehicle.unassignedRow")}</p>
         </div>
       );
-    const img = primaryImage(v);
     return (
       <div className="flex min-w-0 items-center gap-2.5">
-        {img ? (
-          // eslint-disable-next-line @next/next/no-img-element -- รูปส่วนตัวผ่าน /files (ต้องมี cookie) ใช้ next/image ไม่ได้
-          <img src={imageUrl(v.id, img.id)} alt="" className="h-10 w-14 shrink-0 rounded-lg object-cover ring-1 ring-line" />
-        ) : (
-          <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded-lg bg-subtle text-faint ring-1 ring-line">
-            <CarIcon width={18} height={18} />
-          </span>
-        )}
+        {/* ยังไม่อัปโหลดรูป = รูปตั้งต้น */}
+        {/* eslint-disable-next-line @next/next/no-img-element -- รูปส่วนตัวผ่าน /files (ต้องมี cookie) ใช้ next/image ไม่ได้ */}
+        <img src={vehicleImageSrc(v)} alt="" className="h-10 w-14 shrink-0 rounded-lg bg-white object-cover ring-1 ring-line" />
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-sm font-medium">
             <span className={`h-2 w-2 shrink-0 rounded-full ${toneOf(vehicles, v.id).dot}`} aria-hidden="true" />

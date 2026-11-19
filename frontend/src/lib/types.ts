@@ -1290,6 +1290,8 @@ export interface KpiMonth {
 /* ---------------------------------------------------------------- ปฏิทิน / การลา / วันหยุดบริษัท */
 
 export const LEAVE_TYPES = ["sick", "personal", "vacation", "other"] as const;
+/** โควตารายคนแก้ได้เฉพาะลาพักร้อน / ลาอื่นๆ (ลาป่วย / ลากิจ = ค่ามาตรฐานเท่ากันทุกคน) — ตรงกับ QUOTA_OVERRIDE_TYPES ของ API */
+export const QUOTA_OVERRIDE_TYPES = ["vacation", "other"] as const;
 export type LeaveType = (typeof LEAVE_TYPES)[number];
 export const LEAVE_UNITS = ["full", "half_am", "half_pm", "hours"] as const;
 export type LeaveUnit = (typeof LEAVE_UNITS)[number];
@@ -1377,6 +1379,18 @@ export interface CompanyHoliday {
   date: string;
   name: string;
   calendar_id: number | null;
+}
+
+/** ไฟล์ประกาศวันหยุด (รูป / PDF) ของชุดปฏิทิน + ปี — ทุกคนกดดูได้ */
+export interface HolidayAnnouncement {
+  id: number;
+  calendar_id: number;
+  year: number;
+  name: string;
+  mime: string;
+  size: number;
+  uploaded_by: string | null;
+  created_at: string | null;
 }
 
 /** ปฏิทินวันหยุดแต่ละชุด (เช่น กรุงเทพ / สาขา) — สาขาเลือกใช้ 1 ชุด, ไม่เลือก = ชุดตั้งต้น */
@@ -1898,6 +1912,20 @@ export interface OtherPolicy {
   sections: PolicySection[];
   sort_order: number;
   is_active: boolean;
+  updated_at: string | null;
+  files: PolicyFile[];
+}
+
+/** คลังความรู้ (GET /knowledge) — ขั้นตอนการแก้ไข = sections แบบนโยบาย, กลุ่มของปัญหา = ข้อมูล Drop Down knowledge_group */
+export interface KnowledgeArticle {
+  id: number;
+  title: string;
+  group_name: string | null;
+  symptom: string | null;
+  sections: PolicySection[];
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string | null;
   updated_at: string | null;
   files: PolicyFile[];
 }
