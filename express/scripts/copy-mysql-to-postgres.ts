@@ -76,7 +76,7 @@ try {
       if (!inSource.has(table)) continue;
       const cols = columnsOf(table);
       const [srcCols] = await source.query<mysql.RowDataPacket[]>(
-        "SELECT column_name AS c FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?",
+        "SELECT column_name AS c, data_type AS t FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?",
         [table],
       );
       const shared = cols.filter((c) => srcCols.some((r) => r.c === c));
@@ -89,8 +89,12 @@ try {
         if (!rows.length) break;
         for (const row of rows) {
           const data: Record<string, unknown> = {};
-          // JSON ของ mysql2 = object / array / ค่าเดี่ยว (true, 5) → ข้อความ JSON
-          for (const c of shared) data[c] = row[c] !== null && isJson(table, c) && typeof row[c] !== "string" ? JSON.stringify(row[c]) : row[c];
+          // คอลัมน์ JSON ของ MySQL: mysql2 แปลงเป็นค่า JS แล้ว (object / array / ข้อความ / ตัวเลข) → ข้อความ JSON เสมอ
+          // (ข้อความ JSON เดี่ยว เช่น "branding" ต้อง stringify ด้วย); ต้นทางเป็น TEXT ที่เก็บ JSON = ใช้ข้อความเดิม
+          for (const c of shared) {
+            const srcJson = srcCols.some((r) => r.c === c && String(r.t).toLowerCase() === "json");
+            data[c] = row[c] !== null && isJson(table, c) && (srcJson || typeof row[c] !== "string") ? JSON.stringify(row[c]) : row[c];
+          }
           await insert(table, data);
         }
         counts[table] += rows.length;
