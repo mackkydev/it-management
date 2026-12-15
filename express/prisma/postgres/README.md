@@ -51,6 +51,10 @@ DB_CLIENT=postgres DB_PORT=5434 npm test   # สร้างฐาน it_system_
 4. SQL ที่เขียนเองใน migration MySQL (CHECK, GENERATED, ข้อมูล) ต้องเขียนแบบ PostgreSQL ใส่ migration ชุดนี้ด้วย
 5. รันเทสต์ทั้งสองฐาน
 
+> ฟังก์ชันที่คอลัมน์ GENERATED / CHECK / index เรียกใช้ ต้องมี `SET search_path = pg_catalog, public` ในนิยาม
+> (`pg_restore` ตั้ง `search_path` ว่าง — ไม่มีแล้วกู้ไฟล์สำรองไม่ได้) และ `CREATE OR REPLACE FUNCTION` ล้างค่านี้ทิ้ง
+> ถ้าแก้ `eam_subject_ref` ต้องใส่ใหม่ทุกครั้ง (เทสต์ `tests/postgres-restore.test.ts` จับได้)
+
 ## SQL ในโค้ด
 
 เขียน SQL แบบ MySQL ชุดเดียวตามกฎใน CLAUDE.md — `translatePg()` ใน `src/db-postgres.ts` แปลงให้ตอนส่ง query:

@@ -107,14 +107,14 @@ docker compose stop express
 docker compose --profile postgres up -d pgsql
 do { Start-Sleep 2; docker exec it_pgsql pg_isready -h 127.0.0.1 -d it_system } until ($LASTEXITCODE -eq 0)
 docker cp ..\it-system-backups\it_system-YYYYmmdd-HHMMSS.dump it_pgsql:/tmp/restore.dump
-docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error --section=pre-data /tmp/restore.dump
-docker exec it_pgsql psql -U postgres -d it_system -v ON_ERROR_STOP=1 -c 'ALTER FUNCTION public.eam_subject_ref(text) SET search_path = pg_catalog, public'
-docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error --section=data --section=post-data /tmp/restore.dump
+docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error /tmp/restore.dump
 docker exec it_pgsql rm /tmp/restore.dump
 docker compose --profile postgres up -d express
 ```
 
-ต้องแยก `pg_restore` 2 รอบโดยมีคำสั่ง `psql` คั่น ไม่งั้นล้มด้วย `type "citext" does not exist`
+ถ้าล้มด้วย `type "citext" does not exist` = ไฟล์สำรองเก่า (ฐานตอนสำรองยังไม่ได้รัน migration `20261229090000_subject_ref_search_path`)
+— ใช้ขั้นตอน "ไฟล์สำรองเก่า" ใน [`deploy/README.md`](deploy/README.md) หัวข้อ "กู้คืนข้อมูล" (ไฟล์จาก `update-local.cmd`
+ให้ใส่ path ของไฟล์ `.dump` แทน `restore/it_system.dump`)
 
 **อีเมลแจ้งเตือน (SMTP)** — แก้ใน `express\.env` แล้ว `docker compose up -d express`
 

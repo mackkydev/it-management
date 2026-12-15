@@ -130,17 +130,28 @@ docker compose --profile postgres up -d pgsql
 # รอจนสร้างฐานเสร็จ (ตรวจผ่าน TCP — ช่วง init ครั้งแรกยังไม่รับ TCP)
 until docker exec it_pgsql pg_isready -h 127.0.0.1 -d it_system; do sleep 2; done
 docker cp restore/it_system.dump it_pgsql:/tmp/it_system.dump
+docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error /tmp/it_system.dump
+docker exec it_pgsql rm -f /tmp/it_system.dump
+docker compose --profile postgres up -d --build express
+```
+
+**ไฟล์สำรองเก่า** — ถ้า `pg_restore` ล้มด้วย `type "citext" does not exist` แปลว่า dump มาจากฐานที่ยังไม่ได้รัน migration
+`20261229090000_subject_ref_search_path` ให้เก็บฐานที่กู้ค้างไว้ สร้างฐานว่างใหม่ แล้วกู้ 2 รอบ:
+
+```bash
+docker compose stop express
+docker exec it_pgsql psql -U postgres -d postgres -c 'ALTER DATABASE it_system RENAME TO it_system_failed_restore'
+docker exec it_pgsql createdb -U postgres -O it_app it_system
+docker cp restore/it_system.dump it_pgsql:/tmp/it_system.dump
 docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error --section=pre-data /tmp/it_system.dump
 docker exec it_pgsql psql -U postgres -d it_system -v ON_ERROR_STOP=1 -c 'ALTER FUNCTION public.eam_subject_ref(text) SET search_path = pg_catalog, public'
 docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error --section=data --section=post-data /tmp/it_system.dump
 docker exec it_pgsql rm -f /tmp/it_system.dump
 docker compose --profile postgres up -d --build express
+docker compose --profile postgres exec express npx prisma migrate deploy   # ฐานจะได้ migration ข้างต้น — dump ครั้งต่อไปกู้รอบเดียวได้
 ```
 
-ต้องแยก `pg_restore` เป็น 2 รอบตามนี้: `pg_restore` ตั้ง `search_path` ว่าง แต่ฟังก์ชัน `eam_subject_ref` (คอลัมน์ `notifications.subject_ref`)
-อ้างชนิด `citext` โดยไม่ระบุ schema — กู้รวดเดียวจะล้มด้วย `type "citext" does not exist`
-
-ถ้า `it_system` มีตารางอยู่แล้ว (`pg_restore` แจ้ง `already exists`) ให้เปลี่ยนชื่อฐานเดิมเก็บไว้แล้วสร้างฐานว่างใหม่ (หยุด `express` ก่อน) จากนั้นรันตั้งแต่ `pg_restore` รอบแรกใหม่:
+ถ้า `it_system` มีตารางอยู่แล้ว (`pg_restore` แจ้ง `already exists`) ให้เปลี่ยนชื่อฐานเดิมเก็บไว้แล้วสร้างฐานว่างใหม่ (หยุด `express` ก่อน) จากนั้นรัน `docker cp` และ `pg_restore` อีกครั้ง:
 
 ```bash
 docker exec it_pgsql psql -U postgres -d postgres -c 'ALTER DATABASE it_system RENAME TO it_system_before_restore'
