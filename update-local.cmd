@@ -29,27 +29,53 @@ echo [3/6] Backing up database it_system...
 set "BACKUP_DIR=%~dp0..\it-system-backups"
 if not exist "%BACKUP_DIR%" mkdir "%BACKUP_DIR%"
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "TS=%%i"
+REM  Which database express really uses = IT_DB_CLIENT (.env), resolved by docker compose itself
+set "DBKIND="
+for /f "tokens=2 delims=: " %%i in ('docker compose config express 2^>nul ^| findstr /r /c:"^ *DB_CLIENT:"') do set "DBKIND=%%~i"
+set "PROFILES=--profile web"
+if /i "%DBKIND%"=="mysql" goto mysqlbackup
+if /i "%DBKIND%"=="postgres" goto pgbackup
+if /i "%DBKIND%"=="postgresql" goto pgbackup
+if /i "%DBKIND%"=="pg" goto pgbackup
+goto clientfail
+
+:mysqlbackup
+set "DB_CONTAINER=it_mysql"
 set "BACKUP_FILE=%BACKUP_DIR%\it_system-%TS%.sql"
 docker exec it_mysql sh -c "mysqldump -uroot -p\"$MYSQL_ROOT_PASSWORD\" --single-transaction --routines --default-character-set=utf8mb4 it_system 2>/dev/null" > "%BACKUP_FILE%"
 if errorlevel 1 goto backupfail
+goto backupcheck
+
+REM  PostgreSQL: the dump is binary - write it inside the container, then docker cp (never redirect it)
+:pgbackup
+set "DB_CONTAINER=it_pgsql"
+set "PROFILES=--profile web --profile postgres"
+set "BACKUP_FILE=%BACKUP_DIR%\it_system-%TS%.dump"
+docker exec it_pgsql sh -c "umask 077 && pg_dump -U postgres -Fc -f /tmp/it_system-backup.dump it_system"
+if errorlevel 1 goto pgfail
+docker cp it_pgsql:/tmp/it_system-backup.dump "%BACKUP_FILE%"
+if errorlevel 1 goto pgfail
+docker exec it_pgsql rm -f /tmp/it_system-backup.dump
+
+:backupcheck
 for %%A in ("%BACKUP_FILE%") do if %%~zA LSS 1000 goto backupfail
-echo     Saved: %BACKUP_FILE%
+echo     Saved: %BACKUP_FILE%  (%DBKIND%)
 
 echo.
 echo [4/6] Rebuilding containers (express + frontend)...
-docker compose --profile web up -d --build
+docker compose %PROFILES% up -d --build
 if errorlevel 1 goto fail
 
 echo.
 echo [5/6] Applying database migrations...
-docker compose exec express npx prisma migrate deploy
+docker compose %PROFILES% exec express npx prisma migrate deploy
 if errorlevel 1 goto fail
 
 echo.
 echo [6/6] Restarting API...
-docker compose restart express
+docker compose %PROFILES% restart express
 if errorlevel 1 goto fail
-docker compose ps
+docker compose %PROFILES% ps
 
 echo.
 echo ===== DONE - open http://localhost:3000 =====
@@ -63,10 +89,19 @@ echo Commit them, or set them aside with:  git stash
 echo Then run update-local.cmd again.
 exit /b 1
 
+:clientfail
+echo.
+echo STOP: cannot tell which database to back up - nothing was changed.
+echo IT_DB_CLIENT in .env must be mysql or postgres. Check with:  docker compose config express
+exit /b 1
+
+:pgfail
+docker exec it_pgsql rm -f /tmp/it_system-backup.dump >nul 2>&1
+
 :backupfail
 echo.
 echo STOP: database backup failed or is empty - nothing was changed.
-echo Check that container it_mysql is running:  docker compose ps
+echo Check that container %DB_CONTAINER% is running:  docker compose %PROFILES% ps
 exit /b 1
 
 :fail
