@@ -53,8 +53,26 @@ docker compose exec express npx prisma db seed          # สาขา + admin@e
 docker compose up -d                                      # เปิด
 docker compose down                                       # ปิด (ข้อมูล DB อยู่ใน volume it-system_it_mysql)
 docker compose exec mysql mysql -u it_app -p --default-character-set=utf8mb4 it_system   # เข้า MySQL console
-docker compose exec mysql sh -c 'mysqldump -u root -p"$MYSQL_ROOT_PASSWORD" --single-transaction --default-character-set=utf8mb4 it_system' > backup.sql   # สำรองข้อมูล (+ สำรองโฟลเดอร์ storage/private)
 docker compose logs -f express
+```
+
+**สำรองข้อมูลเอง** — สำรองจากฐานที่ใช้จริง (ดู `IT_DB_CLIENT` ใน `.env`) และสำรองโฟลเดอร์ `storage/private` ด้วย
+เขียนไฟล์ใน container แล้วค่อยคัดลอกออกมา (ห้ามใช้ `>` ใน PowerShell — ภาษาไทยเพี้ยน / ไฟล์ binary เสีย)
+
+MySQL (ค่าตั้งต้น):
+
+```powershell
+docker compose exec mysql sh -c 'mysqldump -uroot -p$MYSQL_ROOT_PASSWORD --single-transaction --routines --default-character-set=utf8mb4 --result-file=/tmp/backup.sql it_system'
+docker compose cp mysql:/tmp/backup.sql backup.sql
+docker compose exec mysql rm /tmp/backup.sql
+```
+
+PostgreSQL (`IT_DB_CLIENT=postgres`):
+
+```powershell
+docker exec it_pgsql pg_dump -U postgres -Fc -f /tmp/backup.dump it_system
+docker cp it_pgsql:/tmp/backup.dump backup.dump
+docker exec it_pgsql rm /tmp/backup.dump
 ```
 
 **อัปเดตเครื่องนี้เป็นเวอร์ชันล่าสุด (หลัง merge เข้า main)** — ดับเบิลคลิก หรือรันในโฟลเดอร์โปรเจกต์:
@@ -63,8 +81,40 @@ docker compose logs -f express
 update-local.cmd
 ```
 
-ทำตามลำดับ และหยุดทันทีถ้าขั้นไหนผิดพลาด: ตรวจว่าไม่มีไฟล์ที่แก้ค้าง → `git pull origin main` → สำรองฐานข้อมูลไปที่ `..\it-system-backups\it_system-<วันเวลา>.sql` (นอกโปรเจกต์ ไม่ขึ้น git)
+ทำตามลำดับ และหยุดทันทีถ้าขั้นไหนผิดพลาด: ตรวจว่าไม่มีไฟล์ที่แก้ค้าง → `git pull origin main` → สำรองฐานข้อมูลไปที่ `..\it-system-backups\` (นอกโปรเจกต์ ไม่ขึ้น git)
 → `docker compose --profile web up -d --build` → `prisma migrate deploy` → restart express
+
+ฐานที่สำรองตาม `IT_DB_CLIENT` ใน `.env` โฟลเดอร์หลัก: ไม่ตั้ง / `mysql` = `it_system-<วันเวลา>.sql` จาก `it_mysql`,
+`postgres` = `it_system-<วันเวลา>.dump` จาก `it_pgsql` (และเติม `--profile postgres` ให้คำสั่ง compose เอง)
+
+**กู้คืนจากไฟล์สำรอง** — ทับข้อมูลปัจจุบัน สำรองก่อนและตรวจชื่อไฟล์ให้ถูก
+
+ไฟล์ `.sql` (MySQL):
+
+```powershell
+docker compose stop express
+docker compose cp ..\it-system-backups\it_system-YYYYmmdd-HHMMSS.sql mysql:/tmp/restore.sql
+docker compose exec mysql sh -c 'mysql -uroot -p$MYSQL_ROOT_PASSWORD --default-character-set=utf8mb4 it_system < /tmp/restore.sql'
+docker compose exec mysql rm /tmp/restore.sql
+docker compose up -d express
+```
+
+ไฟล์ `.dump` (PostgreSQL) — ต้องกู้ลง**ฐานว่าง** (เครื่องใหม่ที่เพิ่งสร้าง volume ว่างอยู่แล้ว;
+มีตารางอยู่แล้วดูวิธีเปลี่ยนชื่อฐานเดิมเก็บไว้ใน [`deploy/README.md`](deploy/README.md) หัวข้อ "กู้คืนข้อมูล"):
+
+```powershell
+docker compose stop express
+docker compose --profile postgres up -d pgsql
+do { Start-Sleep 2; docker exec it_pgsql pg_isready -h 127.0.0.1 -d it_system } until ($LASTEXITCODE -eq 0)
+docker cp ..\it-system-backups\it_system-YYYYmmdd-HHMMSS.dump it_pgsql:/tmp/restore.dump
+docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error /tmp/restore.dump
+docker exec it_pgsql rm /tmp/restore.dump
+docker compose --profile postgres up -d express
+```
+
+ถ้าล้มด้วย `type "citext" does not exist` = ไฟล์สำรองเก่า (ฐานตอนสำรองยังไม่ได้รัน migration `20261229090000_subject_ref_search_path`)
+— ใช้ขั้นตอน "ไฟล์สำรองเก่า" ใน [`deploy/README.md`](deploy/README.md) หัวข้อ "กู้คืนข้อมูล" (ไฟล์จาก `update-local.cmd`
+ให้ใส่ path ของไฟล์ `.dump` แทน `restore/it_system.dump`)
 
 **อีเมลแจ้งเตือน (SMTP)** — แก้ใน `express\.env` แล้ว `docker compose up -d express`
 

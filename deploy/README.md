@@ -79,8 +79,17 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.vault.yml exec exp
 
 ## 5. สำรองข้อมูล (เข้ารหัส)
 
-สคริปต์ [`deploy/backup.sh`](backup.sh): dump ฐานข้อมูล + `storage/private` + ไฟล์ `.env` → tar → เข้ารหัส **AES-256 (openssl, PBKDF2)** ในท่อเดียว
-(ไม่เขียนไฟล์ dump ดิบลงดิสก์) แล้วลบไฟล์ที่เก่ากว่า `KEEP_DAYS` วัน — ส่งสำเนาออกนอกเครื่องด้วย rclone ได้
+สคริปต์ [`deploy/backup.sh`](backup.sh): dump ฐานข้อมูล + `storage/private` + ไฟล์ `.env` → tar → เข้ารหัส **AES-256 (openssl, PBKDF2)**
+(ไฟล์ dump ก่อนเข้ารหัสอยู่ในโฟลเดอร์ชั่วคราวและลบเมื่อสคริปต์จบ) แล้วลบไฟล์ที่เก่ากว่า `KEEP_DAYS` วัน — ส่งสำเนาออกนอกเครื่องด้วย rclone ได้
+
+ฐานที่สำรอง = ตาม `IT_DB_CLIENT` ใน `.env` โฟลเดอร์หลัก (สคริปต์อ่านผ่าน `docker compose config` — อ่านไม่ได้จะหยุด ไม่เดา)
+
+| `IT_DB_CLIENT` | ดึงจาก | ไฟล์ในชุดสำรอง |
+|---|---|---|
+| ไม่ตั้ง / `mysql` | `it_mysql` (`mysqldump`) | `it_system.sql.gz` |
+| `postgres` | `it_pgsql` (`pg_dump -Fc`) | `it_system.dump` |
+
+บรรทัดแรกของ log บอกว่าสำรองฐานไหน (`เริ่มสำรองข้อมูล (ฐาน …)`) — ตรวจให้ตรงกับฐานที่ใช้จริง
 
 ```bash
 cp deploy/backup.env.example deploy/backup.env && chmod 600 deploy/backup.env   # แก้ค่า
@@ -94,14 +103,64 @@ sudo bash deploy/backup.sh                                                      
 
 ### กู้คืนข้อมูล
 
+**1. ถอดไฟล์สำรอง** แล้ววางไฟล์กลับ — ต้องวาง `.env` ก่อนเปิดฐานข้อมูลครั้งแรก (รหัสผ่านฐานถูกตั้งตอนสร้าง volume)
+
 ```bash
 sha256sum -c it-system-YYYYmmdd-HHMM.tar.gz.enc.sha256
 mkdir restore && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/root/.it-system-backup-pass \
   -in it-system-YYYYmmdd-HHMM.tar.gz.enc | tar -xzf - -C restore
 # restore/express/.env, restore/.env  → วางกลับที่เดิม (APP_KEY ต้องตรง)
 # restore/storage/private              → คัดลอกกลับไปที่ storage/private
+```
+
+**2. กู้ฐานข้อมูล** — เลือกตามไฟล์ที่ได้ใน `restore/`
+
+MySQL (`it_system.sql.gz`):
+
+```bash
 gunzip -c restore/it_system.sql.gz | docker exec -i it_mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" it_system'
 docker compose up -d --build express
+```
+
+PostgreSQL (`it_system.dump` — `restore/.env` มี `IT_DB_CLIENT=postgres`) ต้องกู้ลง**ฐานว่าง**:
+
+```bash
+docker compose stop express
+docker compose --profile postgres up -d pgsql
+# รอจนสร้างฐานเสร็จ (ตรวจผ่าน TCP — ช่วง init ครั้งแรกยังไม่รับ TCP)
+until docker exec it_pgsql pg_isready -h 127.0.0.1 -d it_system; do sleep 2; done
+docker cp restore/it_system.dump it_pgsql:/tmp/it_system.dump
+docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error /tmp/it_system.dump
+docker exec it_pgsql rm -f /tmp/it_system.dump
+docker compose --profile postgres up -d --build express
+```
+
+**ไฟล์สำรองเก่า** — ถ้า `pg_restore` ล้มด้วย `type "citext" does not exist` แปลว่า dump มาจากฐานที่ยังไม่ได้รัน migration
+`20261229090000_subject_ref_search_path` ให้เก็บฐานที่กู้ค้างไว้ สร้างฐานว่างใหม่ แล้วกู้ 2 รอบ:
+
+```bash
+docker compose stop express
+docker exec it_pgsql psql -U postgres -d postgres -c 'ALTER DATABASE it_system RENAME TO it_system_failed_restore'
+docker exec it_pgsql createdb -U postgres -O it_app it_system
+docker cp restore/it_system.dump it_pgsql:/tmp/it_system.dump
+docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error --section=pre-data /tmp/it_system.dump
+docker exec it_pgsql psql -U postgres -d it_system -v ON_ERROR_STOP=1 -c 'ALTER FUNCTION public.eam_subject_ref(text) SET search_path = pg_catalog, public'
+docker exec it_pgsql pg_restore -U postgres -d it_system --exit-on-error --section=data --section=post-data /tmp/it_system.dump
+docker exec it_pgsql rm -f /tmp/it_system.dump
+docker compose --profile postgres up -d --build express
+docker compose --profile postgres exec express npx prisma migrate deploy   # ฐานจะได้ migration ข้างต้น — dump ครั้งต่อไปกู้รอบเดียวได้
+```
+
+ถ้า `it_system` มีตารางอยู่แล้ว (`pg_restore` แจ้ง `already exists`) ให้เปลี่ยนชื่อฐานเดิมเก็บไว้แล้วสร้างฐานว่างใหม่ (หยุด `express` ก่อน) จากนั้นรัน `docker cp` และ `pg_restore` อีกครั้ง:
+
+```bash
+docker exec it_pgsql psql -U postgres -d postgres -c 'ALTER DATABASE it_system RENAME TO it_system_before_restore'
+docker exec it_pgsql createdb -U postgres -O it_app it_system
+```
+
+**3. เก็บกวาด**
+
+```bash
 rm -rf restore                                        # ไฟล์ที่ถอดแล้วมีข้อมูลลับ — ลบทิ้งหลังกู้คืน
 ```
 
@@ -109,11 +168,14 @@ rm -rf restore                                        # ไฟล์ที่ถ
 
 ## 6. อัปเดตเวอร์ชัน
 
+ใช้ PostgreSQL (`IT_DB_CLIENT=postgres`): ใส่ `--profile postgres` ต่อจาก `docker compose` ทุกคำสั่งด้านล่าง
+
 ```bash
 git pull
-docker exec it_mysql sh -c 'mysqldump …' > ก่อนอัปเดต.sql   # หรือ bash deploy/backup.sh
-docker compose run --rm express npx prisma migrate deploy   # migration ใหม่ (สำรองฐานก่อนเสมอ)
-docker compose --profile web up -d --build express frontend
+sudo bash deploy/backup.sh                                  # สำรองก่อนเสมอ (ได้ฐานตาม IT_DB_CLIENT)
+docker compose --profile web build express frontend         # build ก่อน — migration ใหม่อยู่ใน image
+docker compose run --rm express npx prisma migrate deploy   # migration ใหม่
+docker compose --profile web up -d express frontend
 docker compose exec express npm run security:check:prod     # ต้องไม่มี FAIL
 (cd express && npm audit --omit=dev) && (cd frontend && npm audit --omit=dev)   # ต้องไม่มี high / critical
 ```
