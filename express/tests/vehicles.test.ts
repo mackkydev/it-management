@@ -128,7 +128,7 @@ describe("vehicles", () => {
     expect((await alice.get(`/api/v1/vehicle-bookings/${uuid}`)).status).toBe(404);
     expect((await dispatcher.delete(`/api/v1/vehicles/${van}`)).status).toBe(422);
     const actions = (await select<{ action: string }>("SELECT action FROM audit_logs WHERE action LIKE 'vehicle_booking.%'")).map((a) => a.action);
-    expect(actions).toEqual(expect.arrayContaining(["vehicle_booking.created", "vehicle_booking.assigned", "vehicle_booking.mileage", "vehicle_booking.updated", "vehicle_booking.cancelled", "vehicle_booking.deleted"]));
+    expect(actions).toEqual(expect.arrayContaining(["vehicle_booking.created", "vehicle_booking.assigned", "vehicle_booking.returned", "vehicle_booking.updated", "vehicle_booking.cancelled", "vehicle_booking.deleted"]));
   });
 
   it("finished trips stay as history but mileage can still be recorded; options are managed with vehicle.manage", async () => {
@@ -323,5 +323,95 @@ describe("vehicle swap", () => {
     const carolB = (await bookOn(carol, dispatcher, b, { ...when, start_time: "08:00", end_time: "09:00" })).body.data.id;
     await bob.post("/api/v1/vehicle-bookings").send(booking({ ...when, vehicle_id: null }));
     expect((await dispatcher.put(`/api/v1/vehicle-bookings/${carolB}/vehicle`).send({ vehicle_id: a })).status).toBe(409);
+  });
+});
+
+describe("vehicle return and overdue", () => {
+  it("an approved booking past its end time without a return is overdue: red bar data, badges, daily notices; returning needs the end mileage", async () => {
+    await seedOptions();
+    const { notifyOverdueVehicles } = await import("../src/routes/vehicles.js");
+    const van = await makeVehicle("รถตู้ 1", 10000);
+    const aliceUser = await makeUser({ name: "Alice" });
+    const alice = await as(aliceUser, "th");
+    const bob = await as(await makeUser({ name: "Bob" }), "th");
+    const dispatcherUser = await makeUser({ role: "admin", name: "Dispatcher" });
+    const dispatcher = await as(dispatcherUser, "th");
+
+    const requested = (await alice.post("/api/v1/vehicle-bookings").send(booking())).body.data;
+    await dispatcher.post(`/api/v1/vehicle-bookings/${requested.id}/approve`).send({ vehicle_id: van });
+    // ยังไม่ถึงเวลาสิ้นสุด = ไม่เลยกำหนด
+    expect((await alice.get(`/api/v1/vehicle-bookings/${requested.id}`)).body.data).toMatchObject({ is_overdue: false, can_return: true, returned_at: null });
+    expect(await notifyOverdueVehicles()).toBe(0);
+
+    // ใช้รถเมื่อ 3 วันก่อน ยังไม่คืน → เลยกำหนด
+    await exec("UPDATE vehicle_bookings SET start_on = ?, end_on = ? WHERE uuid = ?", [day(-3), day(-3), requested.id]);
+    expect((await alice.get(`/api/v1/vehicle-bookings/${requested.id}`)).body.data).toMatchObject({ is_overdue: true, can_return: true, mileage_due: true });
+    // ปฏิทินเดือนนี้ (ช่วงหลังวันสิ้นสุด) ยังแสดงรายการเลยกำหนด ให้ลากแถบถึงวันนี้
+    const cal = (await bob.get(`/api/v1/vehicle-bookings?from=${day(0)}&to=${day(1)}&include_overdue=1`)).body.data;
+    // ไม่ขอ include_overdue (ไทม์ไลน์รายวัน / ตรวจรถว่าง) = ตามช่วงวันที่ปกติ
+    expect((await bob.get(`/api/v1/vehicle-bookings?from=${day(0)}&to=${day(1)}`)).body.data.some((b: { id: string }) => b.id === requested.id)).toBe(false);
+    expect(cal.find((b: { id: string }) => b.id === requested.id)).toMatchObject({ is_overdue: true, user: { name: "Alice" } });
+    // ตัวเลขเมนู + แท็บ
+    const mineBadges = (await alice.get("/api/v1/menu-badges")).body.data;
+    expect(mineBadges).toMatchObject({ "/vehicles/mine": 1, "/vehicles/mine?status=past": 1 });
+    expect((await bob.get("/api/v1/menu-badges")).body.data["/vehicles/mine"]).toBe(0);
+    expect((await dispatcher.get("/api/v1/menu-badges")).body.data).toMatchObject({ "/vehicles/dispatch": 1, "/vehicles/dispatch?status=overdue": 1, "/vehicles/dispatch?status=pending": 0 });
+    expect((await dispatcher.get("/api/v1/vehicle-bookings/dispatch?status=overdue")).body.data.map((b: { id: string }) => b.id)).toEqual([requested.id]);
+    expect((await bob.get("/api/v1/vehicle-bookings/dispatch?status=overdue")).status).toBe(403);
+
+    // แจ้งเตือนวันละครั้ง — ผู้จอง + ผู้จัดคิว
+    expect(await notifyOverdueVehicles()).toBe(1);
+    expect(await notifyOverdueVehicles()).toBe(0);
+    const notices = await select<{ notifiable_id: number; data: string }>("SELECT notifiable_id, data FROM notifications WHERE type = 'vehicle.overdue'");
+    expect(notices.map((n) => Number(n.notifiable_id)).sort((a, z) => a - z)).toEqual([aliceUser.id, dispatcherUser.id].sort((a, z) => a - z));
+    expect(JSON.parse(notices[0].data)).toMatchObject({ kind: "vehicle", event: "overdue", vehicle_booking_id: requested.id, owner: "Alice" });
+    // วันใหม่ = แจ้งใหม่ (แจ้งเตือนเดิมอ่านแล้ว)
+    await exec("UPDATE vehicle_bookings SET overdue_notified_on = ? WHERE uuid = ?", [day(-1), requested.id]);
+    expect(await notifyOverdueVehicles()).toBe(1);
+    expect(Number(await scalar("SELECT COUNT(*) FROM notifications WHERE type = 'vehicle.overdue' AND read_at IS NULL"))).toBe(2);
+
+    // คืนรถ: เลขไมล์สิ้นสุดบังคับ และต้อง ≥ เลขไมล์เริ่มต้น / คนอื่นคืนไม่ได้
+    expect((await bob.post(`/api/v1/vehicle-bookings/${requested.id}/return`).send({ end_mileage: 10100 })).status).toBe(403);
+    const noMileage = await alice.post(`/api/v1/vehicle-bookings/${requested.id}/return`).send({});
+    expect(noMileage.status).toBe(422);
+    expect(noMileage.body.errors.end_mileage).toBeTruthy();
+    expect((await alice.post(`/api/v1/vehicle-bookings/${requested.id}/return`).send({ end_mileage: 9000 })).status).toBe(422);
+    const returned = (await alice.post(`/api/v1/vehicle-bookings/${requested.id}/return`).send({ end_mileage: 10180 })).body.data;
+    expect(returned).toMatchObject({ start_mileage: 10000, end_mileage: 10180, is_overdue: false, can_return: false, mileage_due: false, returned_by: "Alice" });
+    expect(returned.returned_at).toBeTruthy();
+    expect(Number(await scalar("SELECT mileage FROM vehicles WHERE id = ?", [van]))).toBe(10180);
+    expect(Number(await scalar("SELECT COUNT(*) FROM notifications WHERE type = 'vehicle.overdue' AND read_at IS NULL"))).toBe(0);
+    expect(Number(await scalar("SELECT COUNT(*) FROM audit_logs WHERE action = 'vehicle_booking.returned'"))).toBe(1);
+    // หายจากเลยกำหนด / ตัวเลข / ปฏิทินนอกช่วง
+    expect((await alice.get("/api/v1/menu-badges")).body.data["/vehicles/mine"]).toBe(0);
+    expect((await dispatcher.get("/api/v1/menu-badges")).body.data["/vehicles/dispatch"]).toBe(0);
+    expect((await bob.get(`/api/v1/vehicle-bookings?from=${day(0)}&to=${day(1)}&include_overdue=1`)).body.data.some((b: { id: string }) => b.id === requested.id)).toBe(false);
+    expect(await notifyOverdueVehicles()).toBe(0);
+    // คืนซ้ำไม่ได้ (ผู้จัดคิวแก้เลขไมล์ได้ที่ PUT .../mileage)
+    expect((await alice.post(`/api/v1/vehicle-bookings/${requested.id}/return`).send({ end_mileage: 10200 })).status).toBe(422);
+    expect((await dispatcher.post(`/api/v1/vehicle-bookings/${requested.id}/return`).send({ end_mileage: 10200 })).status).toBe(422);
+    expect((await dispatcher.put(`/api/v1/vehicle-bookings/${requested.id}/mileage`).send({ end_mileage: 10190 })).body.data).toMatchObject({ start_mileage: 10000, end_mileage: 10190 });
+  });
+
+  it("the requester's end-mileage record counts as the return; a dispatcher can return on the requester's behalf", async () => {
+    await seedOptions();
+    const van = await makeVehicle("รถตู้ 1", 10000);
+    const alice = await as(await makeUser({ name: "Alice" }), "th");
+    const dispatcher = await as(await makeUser({ role: "admin", name: "Dispatcher" }), "th");
+    const make = async (offset: number) => {
+      const b = (await alice.post("/api/v1/vehicle-bookings").send(booking({ start_on: day(offset + 5), end_on: day(offset + 5) }))).body.data;
+      await dispatcher.post(`/api/v1/vehicle-bookings/${b.id}/approve`).send({ vehicle_id: van });
+      await exec("UPDATE vehicle_bookings SET start_on = ?, end_on = ? WHERE uuid = ?", [day(offset), day(offset), b.id]);
+      return b.id as string;
+    };
+    const a = await make(-2);
+    const viaMileage = (await alice.put(`/api/v1/vehicle-bookings/${a}/mileage`).send({ end_mileage: 10050 })).body.data;
+    expect(viaMileage).toMatchObject({ is_overdue: false, returned_by: "Alice" });
+    expect(viaMileage.returned_at).toBeTruthy();
+
+    const b = await make(-1);
+    const byDispatcher = await dispatcher.post(`/api/v1/vehicle-bookings/${b}/return`).send({});
+    expect(byDispatcher.status).toBe(422);
+    expect((await dispatcher.post(`/api/v1/vehicle-bookings/${b}/return`).send({ end_mileage: 10100 })).body.data).toMatchObject({ start_mileage: 10050, end_mileage: 10100, returned_by: "Dispatcher", is_overdue: false });
   });
 });

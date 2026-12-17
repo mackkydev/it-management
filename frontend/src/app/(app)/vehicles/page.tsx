@@ -32,7 +32,7 @@ export default async function VehiclesPage({ searchParams }: PageProps<"/vehicle
     getI18n(),
     getCurrentUser(),
     apiFetch<{ data: Vehicle[] }>(`/vehicles?${new URLSearchParams(branchQuery(branch))}`).then((r) => r.data),
-    apiFetch<{ data: VehicleBooking[] }>(`/vehicle-bookings?${new URLSearchParams({ from, to, ...branchQuery(branch) })}`).then((r) => r.data),
+    apiFetch<{ data: VehicleBooking[] }>(`/vehicle-bookings?${new URLSearchParams({ from, to, ...branchQuery(branch), include_overdue: "1" })}`).then((r) => r.data),
     getAccess(),
   ]);
   const canBook = can("btn:vehicles:book");

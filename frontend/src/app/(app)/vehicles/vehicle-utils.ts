@@ -16,6 +16,9 @@ export const vehicleImageSrc = (v: { id: number; images: { id: number; is_primar
   return img ? imageUrl(v.id, img.id) : DEFAULT_VEHICLE_IMAGE;
 };
 
+/** แถบเลยกำหนดคืนรถในปฏิทิน (แดงขอบหนา — แบบเดียวกับยืมอุปกรณ์ IT OVERDUE_BAR) */
+export const OVERDUE_BAR = "bg-danger-500 text-white ring-2 ring-danger-700 font-semibold dark:bg-danger-500/80 dark:ring-danger-300";
+
 type Span = Pick<VehicleBooking, "start_on" | "start_time" | "end_on" | "end_time">;
 export const startAt = (b: Span) => `${b.start_on} ${b.start_time}`;
 export const endAt = (b: Span) => `${b.end_on} ${b.end_time}`;

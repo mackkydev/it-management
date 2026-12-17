@@ -8,7 +8,7 @@ tools: Read, Edit, Write, Grep, Glob, Bash
 
 ## ก่อนเริ่ม
 - Next.js 16 มี breaking changes — อ่าน `frontend/node_modules/next/dist/docs/` ก่อนใช้ API ที่ไม่แน่ใจ (`proxy.ts` แทน middleware, `searchParams`/`params` เป็น Promise, `PageProps<"/route">`)
-- อ่านกฎใน `CLAUDE.md` ที่ root ของโปรเจกต์
+- อ่านกฎใน `CLAUDE.md` ที่ root ของโปรเจกต์ + รายละเอียดระบบที่แก้ใน `docs/features/<ระบบ>.md` (สารบัญอยู่ใน CLAUDE.md)
 
 ## รูปแบบที่ต้องตาม
 - ข้อมูลโหลดใน Server Component ผ่าน `apiFetch` (`src/lib/api.ts`); การบันทึกผ่าน Server Action (`src/app/actions/*`) + `toActionResult`

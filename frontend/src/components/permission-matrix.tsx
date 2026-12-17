@@ -37,6 +37,10 @@ const ALWAYS: Partial<Record<string, Partial<Record<Column, Always>>>> = {
     view: { label: "rolePermissions.always.leaveView", short: "rolePermissions.short.own" },
     approve: { label: "rolePermissions.always.leaveApprove", short: "rolePermissions.short.asApprover" },
   },
+  // ข้อความ: ทุกคนอ่าน / ตอบกลับข้อความที่ส่งถึงตัวเอง (routes/messages.ts)
+  messages: {
+    view: { label: "rolePermissions.always.messageView", short: "rolePermissions.short.own" },
+  },
   // ห้องประชุม: ทุกคนดูปฏิทินห้อง / จอง / แก้-ยกเลิก-ลบการจองของตัวเอง (routes/meeting-rooms.ts)
   meeting: {
     view: { label: "rolePermissions.always.meetingView", short: "rolePermissions.short.everyone" },
@@ -69,6 +73,7 @@ const SHORT: Partial<Record<string, MessageKey>> = {
   "leave.approve_any": "rolePermissions.short.onBehalf",
   "meeting.manage_any": "rolePermissions.short.others",
   "vehicle.dispatch": "rolePermissions.short.dispatch",
+  "onboarding.create": "rolePermissions.short.request",
 };
 
 /**
@@ -103,14 +108,15 @@ export function PermissionMatrix({ catalog, modules, cell }: { catalog: Permissi
       </Tooltip>
     );
   };
-  const control = (p: PermissionDef) => (
+  const control = (p: PermissionDef, shared = false) => (
     <Tooltip label={name(p)}>
       <span className="inline-flex flex-col items-center gap-1">
         <span className="inline-flex items-center gap-1">
           {cell(p)}
           {lockBadge(p)}
         </span>
-        {caption(SHORT[p.key])}
+        {/* "จัดการ" ที่วางคู่กับ "เพิ่ม" ในคอลัมน์เดียวกัน (ระบบงานที่มีทั้งสองสิทธิ์) ต้องมีป้าย ไม่งั้นแยกไม่ออก */}
+        {caption(SHORT[p.key] ?? (shared && p.action === "manage" ? "rolePermissions.actions.manage" : undefined))}
       </span>
     </Tooltip>
   );
@@ -119,7 +125,7 @@ export function PermissionMatrix({ catalog, modules, cell }: { catalog: Permissi
     <span className="inline-flex items-start justify-center gap-4">
       {always(moduleKey, c)}
       {perms.map((p) => (
-        <span key={p.key}>{control(p)}</span>
+        <span key={p.key}>{control(p, perms.length > 1)}</span>
       ))}
     </span>
   );

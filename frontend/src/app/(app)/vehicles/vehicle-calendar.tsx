@@ -13,7 +13,7 @@ import { localToday } from "@/lib/date";
 import type { Vehicle, VehicleBooking } from "@/lib/types";
 import { monthGrid, shiftMonth } from "../calendar/calendar-grid";
 import { VehicleDialog } from "./vehicle-dialog";
-import { daysOf, periodText, toneOf } from "./vehicle-utils";
+import { daysOf, OVERDUE_BAR, periodText, toneOf } from "./vehicle-utils";
 
 /**
  * ปฏิทินเดือนของการจองรถ — การจองเป็นแถบ (สีตามรถ, ยังไม่ระบุรถ = สีเทา, จองหลายวัน = แถบลากยาว),
@@ -27,13 +27,13 @@ export function VehicleCalendar({ month: initialMonth, initialBookings, vehicles
   const [selected, setSelected] = useState<VehicleBooking | null>(null);
   const [loading, startLoad] = useTransition();
   const today = localToday();
+  // เลยกำหนดคืนรถ = แถบลากถึงวันนี้
+  const barEnd = (b: VehicleBooking) => (b.is_overdue && today > b.end_on ? today : b.end_on);
 
   const grid = useMemo(() => monthGrid(month), [month]);
-  const byDay = useMemo(() => {
-    const map = new Map<string, VehicleBooking[]>();
-    for (const b of bookings) for (const d of daysOf(b)) map.set(d, [...(map.get(d) ?? []), b]);
-    return map;
-  }, [bookings]);
+  // รายการตามวัน (จอเล็ก) — เลยกำหนดคืนรถนับถึงวันนี้
+  const byDay = new Map<string, VehicleBooking[]>();
+  for (const b of bookings) for (const d of daysOf({ ...b, end_on: barEnd(b) })) byDay.set(d, [...(byDay.get(d) ?? []), b]);
   const intl = locale === "th" ? "th-TH" : "en-GB";
   const monthTitle = new Intl.DateTimeFormat(intl, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
   const weekday = new Intl.DateTimeFormat(intl, { weekday: "short", timeZone: "UTC" });
@@ -41,7 +41,7 @@ export function VehicleCalendar({ month: initialMonth, initialBookings, vehicles
   const reload = (m = month) =>
     startLoad(async () => {
       const g = monthGrid(m);
-      setBookings(await loadVehicleBookings(g.from, g.to));
+      setBookings(await loadVehicleBookings(g.from, g.to, true));
     });
   const goMonth = (m: string) => {
     setMonth(m);
@@ -51,6 +51,8 @@ export function VehicleCalendar({ month: initialMonth, initialBookings, vehicles
   const book = (d: string) => router.push(`/vehicles/book?date=${d}`);
   const vehicleName = (b: VehicleBooking) => b.vehicle?.name ?? t("vehicle.unassigned");
   const tone = (b: VehicleBooking) => (b.vehicle ? toneOf(vehicles, b.vehicle.id) : IDLE_TONE);
+  // เลยกำหนดคืนรถ = แถบแดงขอบหนา "ชื่อผู้จอง ยังไม่คืนรถ" ลากถึงวันนี้
+  const overdueLabel = (b: VehicleBooking) => `${b.user.name} ${t("vehicle.mileage.notReturned")}`;
   const line = (b: VehicleBooking) => `${periodText(b, fmt.date)} · ${vehicleName(b)} · ${b.details} (${b.user.name})`;
 
   return (
@@ -102,9 +104,9 @@ export function VehicleCalendar({ month: initialMonth, initialBookings, vehicles
         bars={bookings.map((b) => ({
           id: b.id,
           start: b.start_on,
-          end: b.end_on,
-          label: `${b.start_time} ${vehicleName(b)} · ${b.details}`,
-          tone: tone(b).bar,
+          end: barEnd(b),
+          label: b.is_overdue ? overdueLabel(b) : `${b.start_time} ${vehicleName(b)} · ${b.details}`,
+          tone: b.is_overdue ? OVERDUE_BAR : tone(b).bar,
           dashed: b.status === "pending",
           onClick: () => setSelected(b),
           detail: (
@@ -114,6 +116,7 @@ export function VehicleCalendar({ month: initialMonth, initialBookings, vehicles
               <span className="block">{[vehicleName(b), b.vehicle?.plate_no].filter(Boolean).join(" · ")}</span>
               <span className="block opacity-80">{[b.user.name, b.department].filter(Boolean).join(" · ")}</span>
               {b.status === "pending" && <span className="block opacity-80">{t("vehicle.booking.statuses.pending")}</span>}
+              {b.is_overdue && <span className="block font-semibold">{t("vehicle.mileage.overdue")} — {overdueLabel(b)}</span>}
             </span>
           ),
         }))}
@@ -132,8 +135,8 @@ export function VehicleCalendar({ month: initialMonth, initialBookings, vehicles
               </Link>
               <div className="space-y-1.5">
                 {byDay.get(d)!.map((b) => (
-                  <button key={b.id} type="button" onClick={() => setSelected(b)} className={`block w-full cursor-pointer truncate rounded-lg px-2 py-1 text-left text-xs font-medium ring-1 ring-inset ${tone(b).bar} ${b.status === "pending" ? "opacity-60 outline-1 outline-dashed outline-current" : ""}`}>
-                    {line(b)}
+                  <button key={b.id} type="button" onClick={() => setSelected(b)} className={`block w-full cursor-pointer truncate rounded-lg px-2 py-1 text-left text-xs font-medium ring-1 ring-inset ${b.is_overdue ? OVERDUE_BAR : tone(b).bar} ${b.status === "pending" ? "opacity-60 outline-1 outline-dashed outline-current" : ""}`}>
+                    {b.is_overdue ? `${overdueLabel(b)} · ${line(b)}` : line(b)}
                   </button>
                 ))}
               </div>

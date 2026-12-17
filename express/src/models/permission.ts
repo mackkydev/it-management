@@ -22,6 +22,7 @@ export const MODULES = [
   { key: "repair_orders", group: "tickets", name_th: "รายการส่งซ่อม", name_en: "Repair orders" },
   { key: "kpi", group: "tickets", name_th: "KPI ฝ่าย IT", name_en: "IT KPI" },
   { key: "knowledge", group: "tickets", name_th: "คลังความรู้ (Knowledge)", name_en: "Knowledge base" },
+  { key: "onboarding", group: "tickets", name_th: "สิทธิ์พนักงานใหม่", name_en: "New employee access" },
   { key: "vault", group: "it_data", name_th: "คลังบัญชี/รหัสผ่าน", name_en: "Credential vault" },
   { key: "contracts", group: "it_data", name_th: "สัญญา vendor", name_en: "Vendor contracts" },
   { key: "announcements", group: "it_data", name_th: "ประกาศหน้า login", name_en: "Login announcements" },
@@ -46,6 +47,7 @@ export const MODULES = [
   { key: "vehicle", group: "users", name_th: "จองรถ", name_en: "Vehicle booking" },
   { key: "zoom", group: "users", name_th: "จอง ZOOM", name_en: "ZOOM booking" },
   { key: "loans", group: "users", name_th: "ยืมอุปกรณ์ IT", name_en: "IT equipment loans" },
+  { key: "messages", group: "users", name_th: "ข้อความ", name_en: "Messages" },
 ] as const;
 export type ModuleKey = (typeof MODULES)[number]["key"];
 
@@ -90,6 +92,12 @@ const DEFS: Def[] = [
   // คลังความรู้ — วิธีแก้ปัญหาแบ่งเป็นขั้นตอน (routes/knowledge.ts)
   { key: "knowledge.view", module: "knowledge", action: "view", name_th: "ดูคลังความรู้ (Knowledge)", name_en: "View the knowledge base", defaults: IT },
   { key: "knowledge.manage", module: "knowledge", action: "manage", name_th: "เพิ่ม / แก้ไข / ลบเรื่องในคลังความรู้ และกลุ่มของปัญหา", name_en: "Add / edit / delete knowledge articles and problem groups", defaults: IT },
+  // สิทธิ์พนักงานใหม่ — ใบคำขออุปกรณ์สำนักงานและสิทธิ์การเข้าถึงข้อมูลในระบบ FM-HRM-03 (routes/onboarding.ts) — มอบให้กลุ่ม HR ได้
+  // ลำดับงาน: ผู้แจ้ง (create) → ฝ่ายบุคคล ตรวจ/แก้/ส่งฝ่าย IT (manage) → ฝ่าย IT รับงาน + บันทึกข้อมูลบัญชี (it) → ฝ่ายบุคคลรับงาน (KPI ผู้ทำ) → แจ้งผู้แจ้ง
+  { key: "onboarding.create", module: "onboarding", action: "create", name_th: "แจ้งขอสิทธิ์พนักงานใหม่ (เห็นเฉพาะใบที่ตัวเองแจ้ง)", name_en: "Submit new employee requests (own only)", defaults: ["admin", "executive", "division_manager", "manager", "viewer"] }, // ทุกคนแจ้งขอได้ (migration 20261228090000_onboarding_everyone)
+  { key: "onboarding.view", module: "onboarding", action: "view", name_th: "ดูใบคำขอสิทธิ์พนักงานใหม่ทั้งหมด (FM-HRM-03)", name_en: "View all new employee access requests (FM-HRM-03)", defaults: IT },
+  { key: "onboarding.manage", module: "onboarding", action: "manage", name_th: "ฝ่ายบุคคล: ตรวจสอบ / แก้ไข / ส่งฝ่าย IT / ลบใบคำขอสิทธิ์พนักงานใหม่", name_en: "HR: review / edit / send to IT / delete new employee requests", defaults: IT },
+  { key: "onboarding.it", module: "onboarding", action: "other", name_th: "ฝ่าย IT: รับงาน / บันทึกข้อมูลบัญชีให้พนักงานใหม่ (นับ KPI)", name_en: "IT: accept and record account details for new employees (counts for KPI)", defaults: IT },
   { key: "vendors.manage", module: "vendors", action: "manage", name_th: "จัดการข้อมูล Vendor", name_en: "Manage vendors", defaults: IT },
   { key: "kpi.view_all", module: "kpi", action: "view", name_th: "ดู KPI ของทุกคน", name_en: "View everyone's KPI", defaults: [] }, // หัวหน้า IT = ผู้ดูแลระบบสูงสุด (ผ่านทุกสิทธิ์) — ผู้ดูแลระบบเห็นแค่ของตัวเอง
   { key: "kpi.use", module: "kpi", action: "create", name_th: "บันทึก/ดู KPI ของตัวเอง", name_en: "Record / view own KPI", defaults: IT },
@@ -167,6 +175,9 @@ const DEFS: Def[] = [
   { key: "loans.manage", module: "loans", action: "manage", name_th: "ส่งมอบ / รับคืนอุปกรณ์ IT, มอบ / จัดการ VPN และจัดการการยืมของผู้อื่น (ได้แจ้งเตือนรอส่งมอบ / เกินกำหนด / คำขอ VPN)", name_en: "Hand over / receive IT equipment, assign / manage VPN accounts and manage other people's loans (notified of hand-overs / overdue / VPN requests)", defaults: ["admin"] },
   // จอง ZOOM — ทุกคนดูปฏิทิน / จอง / แก้ (ก่อนรับงาน) / ยกเลิกการจองของตัวเอง (routes/zoom.ts)
   { key: "zoom.manage", module: "zoom", action: "manage", name_th: "รับงานจอง ZOOM: รับงาน / ส่งลิงก์ประชุม / แจ้งกลับว่ามีการใช้งานแล้ว (ได้แจ้งเตือนคำขอใหม่ — ส่งลิงก์แล้วขึ้น KPI ของผู้รับงาน)", name_en: "Handle ZOOM bookings: accept / send the meeting link / reply that the slot is taken (notified of new requests — sending the link adds a KPI row for the assignee)", defaults: ["admin"] },
+  // ข้อความ — ทุกคนอ่านข้อความที่ส่งถึงตัวเอง / ตอบกลับผู้ส่งได้เสมอ (routes/messages.ts)
+  { key: "messages.send", module: "messages", action: "create", name_th: "ส่งข้อความหาผู้ใช้ที่เลือก (ทีละหลายคนได้)", name_en: "Send messages to selected users (several at once)", defaults: ["admin", "executive", "division_manager", "manager", "viewer"] },
+  { key: "messages.broadcast", module: "messages", action: "other", name_th: "ส่งข้อความถึงทั้งแผนก / ฝ่าย / สาขา / กลุ่มสิทธิ์", name_en: "Send messages to a whole department / division / branch / permission group", defaults: ["admin"] },
   { key: "vehicle.manage", module: "vehicle", action: "manage", name_th: "จัดการรถ (รายละเอียด / ที่นั่ง / รูป / เลขไมล์) และตัวเลือกประเภทการใช้งาน / รายการเพิ่มเติม", name_en: "Manage vehicles (details / seats / photos / mileage) and the usage-type / extra options", defaults: ["admin"] },
 ];
 

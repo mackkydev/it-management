@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { InboxIcon, PlusIcon } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
+import { ItemBadge } from "@/components/shell/menu-badges";
 import { btn, card } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { apiFetch } from "@/lib/api";
@@ -48,6 +49,8 @@ export default async function MyVehicleBookingsPage({ searchParams }: PageProps<
         {TABS.map((s) => (
           <Link key={s} href={`/vehicles/mine?status=${s}`} aria-current={s === status ? "page" : undefined} className={`cursor-pointer ${TAB_CLS(s === status)}`}>
             {t(`meeting.mine.tabs.${s}`)}
+            {/* เลยกำหนดคืนรถ (อยู่ในแท็บผ่านไปแล้ว) — ตัวเลขเดียวกับเมนู */}
+            {s === "past" && <ItemBadge href="/vehicles/mine?status=past" />}
           </Link>
         ))}
       </nav>

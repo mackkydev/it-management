@@ -457,6 +457,8 @@ export interface TicketDetail extends TicketSummary {
   zoom_booking_id?: string | null;
   /** ผู้จัดการ IT กดอนุมัติใบงานของการจอง ZOOM ได้ */
   can_zoom_approve?: boolean;
+  /** ใบงานที่เปิดจากใบคำขอสิทธิ์พนักงานใหม่ (FM-HRM-03) */
+  onboarding?: { id: number; doc_no: string } | null;
   department: string | null;
   division: string | null;
   requester: { id: number; name: string; email: string } | null;
@@ -585,7 +587,7 @@ export interface AppNotification {
     | {
         // จองรถ: requested = มีการจองที่ยังไม่ระบุรถ (ถึงผู้จัดคิวรถ), assigned/updated/cancelled/deleted = ผู้จัดคิวทำกับการจองของเรา
         kind: "vehicle";
-        event: "requested" | "assigned" | "approved" | "rejected" | "updated" | "cancelled" | "deleted";
+        event: "requested" | "assigned" | "approved" | "rejected" | "updated" | "cancelled" | "deleted" | "overdue";
         vehicle_booking_id: string;
         actor: string;
         vehicle: string | null;
@@ -611,6 +613,15 @@ export interface AppNotification {
         end_time: string;
       }
     | {
+        // ใบคำขอสิทธิ์พนักงานใหม่: submitted → ฝ่ายบุคคล, sent / completed → ผู้แจ้ง
+        kind: "onboarding";
+        event: "submitted" | "sent" | "sent_it" | "it_done" | "completed";
+        onboarding_id: number;
+        doc_no: string;
+        employee: string;
+        actor: string | null;
+      }
+    | {
         // รายการส่งซ่อมถึงกำหนดตามงานแล้วยังไม่รับคืน (ถึงผู้บันทึก / ผู้มีสิทธิ์จัดการ)
         kind: "repair_order";
         event: "follow_up";
@@ -619,6 +630,15 @@ export interface AppNotification {
         vendor: string;
         sent_on: string;
         days: number;
+      }
+    | {
+        // ข้อความถึงผู้ใช้ (เมนู ข้อความ) — received = ข้อความใหม่, replied = ตอบกลับในเรื่องเดิม; message_id = uuid ของข้อความแรกในเรื่อง
+        kind: "message";
+        event: "received" | "replied";
+        message_id: string;
+        actor: string;
+        subject: string | null;
+        preview: string;
       }
     | {
         // ผู้จัดการแก้ / ยกเลิก / ลบการจองห้องประชุมของเรา
@@ -1599,8 +1619,14 @@ export interface VehicleBooking {
   can_approve: boolean;
   /** ผู้จองเปลี่ยนรถได้ก่อนอนุมัติเท่านั้น (ผู้จัดคิวได้เสมอ) */
   can_change_vehicle: boolean;
-  /** ถึงเวลาใช้รถแล้วแต่ผู้จองยังไม่บันทึกเลขไมล์สิ้นสุด */
+  /** ถึงเวลาใช้รถแล้วแต่ผู้จองยังไม่คืนรถ (บันทึกเลขไมล์สิ้นสุด) */
   mileage_due: boolean;
+  /** คืนรถ = บันทึกเลขไมล์สิ้นสุด (POST /vehicle-bookings/{id}/return) */
+  returned_at: string | null;
+  returned_by: string | null;
+  can_return: boolean;
+  /** อนุมัติแล้ว + เลยเวลาสิ้นสุด + ยังไม่คืนรถ = แถบแดงในปฏิทินถึงวันนี้ */
+  is_overdue: boolean;
 }
 
 /** GET /vehicles/{id}/mileage — ประวัติเลขไมล์จากการจอง */
@@ -1930,6 +1956,94 @@ export interface KnowledgeArticle {
   files: PolicyFile[];
 }
 
+/** ลำดับงานใบคำขอสิทธิ์พนักงานใหม่ */
+export const ONBOARDING_STATUSES = ["submitted", "sent_to_it", "in_progress", "it_done", "completed"] as const;
+export type OnboardingStatus = (typeof ONBOARDING_STATUSES)[number];
+
+/** ช่องติ๊กข้อ 2 ของแบบฟอร์ม FM-HRM-03 ตามลำดับในกระดาษ */
+export const ONBOARDING_ACCESS_KEYS = ["user_network", "intranet", "internet", "copier", "phone", "lan", "file_server"] as const;
+export type OnboardingAccessKey = (typeof ONBOARDING_ACCESS_KEYS)[number];
+
+/** แถวในตารางข้อ 3 (อุปกรณ์สำนักงาน เครื่องมือ เครื่องใช้) */
+export interface OnboardingItem {
+  name: string | null;
+  asset_no: string | null;
+  quantity: number | null;
+  cost: number | null;
+  usage: "shared" | "position" | null;
+  note: "add" | "existing" | null;
+}
+
+/** สิทธิ์พนักงานใหม่ (GET /onboarding) — ใบคำขออุปกรณ์สำนักงานและสิทธิ์การเข้าถึงข้อมูลในระบบ เลขที่ FM-HRM-03-YYYY-NNNNN */
+export interface OnboardingRequest {
+  id: number;
+  doc_no: string;
+  employee_name: string;
+  /** ชื่อ - สกุลภาษาอังกฤษ — แบบฟอร์มพิมพ์แสดงเหนือชื่อภาษาไทย */
+  employee_name_en: string | null;
+  position: string | null;
+  department: string | null;
+  branch: { id: number; name: string } | null;
+  phone: string | null;
+  work_start_date: string | null;
+  access: { checks: Record<OnboardingAccessKey, boolean>; other: string | null; programs: (string | null)[] };
+  items: OnboardingItem[];
+  it_signed_on: string | null;
+  dept_signed_on: string | null;
+  hr_signed_on: string | null;
+  receiver_signed_on: string | null;
+  /** ใบแจ้งงานของใบเดิม (ก่อนเปลี่ยนเป็นทำในหน้านี้) — ใบใหม่ = null */
+  ticket: { id: string; ticket_no: string; status: TicketStatus } | null;
+  /** submitted = รอฝ่ายบุคคล, sent_to_it = รอฝ่าย IT รับงาน, in_progress = ฝ่าย IT ดำเนินการ, it_done = รอฝ่ายบุคคลรับงาน, completed = เสร็จสิ้น */
+  status: OnboardingStatus;
+  sent_by: string | null;
+  sent_at: string | null;
+  completed_at: string | null;
+  /** ฝ่าย IT ผู้รับงาน (ได้แถว KPI เมื่อฝ่ายบุคคลรับงาน) */
+  assignee: { id: number; name: string; job_title: string | null } | null;
+  accepted_at: string | null;
+  it_done_at: string | null;
+  /** จำนวนแถวข้อมูลบัญชี — รายละเอียดเปิดดูด้วยรหัสเปิดดู (POST /credentials/reveal) */
+  credentials_count: number;
+  /** ผู้ใช้ IT-System ที่สร้างจากใบนี้ */
+  created_user: { id: number; name: string } | null;
+  kpi_recorded: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+  /** ฝ่ายบุคคลส่งฝ่าย IT ได้ */
+  can_send: boolean;
+  /** ฝ่าย IT รับงานได้ */
+  can_accept: boolean;
+  /** ฝ่าย IT บันทึกข้อมูลบัญชีได้ */
+  can_record: boolean;
+  can_it_done: boolean;
+  /** ฝ่ายบุคคลกดรับงานได้ (ฝ่าย IT แจ้งเสร็จแล้ว) */
+  can_acknowledge: boolean;
+  can_reveal: boolean;
+  can_create_user: boolean;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** แถวข้อมูลบัญชีที่ส่งกลับผู้แจ้ง — แถวแรก IT-System */
+export interface OnboardingCredential {
+  system: string;
+  host: string | null;
+  username: string | null;
+  password: string | null;
+  note: string | null;
+}
+
+/** ผลเปิดดูข้อมูลบัญชี (POST /onboarding/{id}/credentials/reveal) */
+export interface OnboardingReveal {
+  employee_name: string;
+  employee_name_en: string | null;
+  rows: OnboardingCredential[];
+  it_staff: { name: string; job_title: string | null } | null;
+}
+
 /** การซิงค์ Fixed Assets จาก STEC SyteLine (GET /fixed-assets/settings) — ความลับอยู่ใน .env ของ API ไม่ส่งมา */
 export interface FixedAssetSyncSettings {
   enabled: boolean;
@@ -2049,4 +2163,50 @@ export interface FixedAssetAssetOption {
   cpu_tag: string | null;
   name: string;
   status: string;
+}
+
+/** ผู้รับที่ผู้ส่งเลือก (ไว้แสดงผล — ผู้รับจริงคำนวณที่ API ตอนส่ง) */
+export interface MessageAudience {
+  users: { id: number; name: string }[];
+  departments: string[];
+  divisions: string[];
+  branches: { id: number; name: string }[];
+  groups: { key: string; name_th: string; name_en: string }[];
+}
+
+/** แถวในกล่องข้อความ (1 แถวต่อเรื่อง) — GET /messages */
+export interface MessageThreadSummary {
+  id: string;
+  subject: string | null;
+  sender: { id: number; name: string } | null;
+  last: { id: string; sender: { id: number; name: string } | null; body: string; preview: string; created_at: string | null };
+  unread: number;
+  audience: MessageAudience | null;
+  recipient_count: number | null;
+  read_count: number | null;
+}
+
+/** ทั้งเรื่อง — GET /messages/{uuid} */
+export interface MessageThread {
+  id: string;
+  subject: string | null;
+  audience: MessageAudience | null;
+  messages: {
+    id: string;
+    sender: { id: number; name: string } | null;
+    body: string;
+    created_at: string | null;
+    mine: boolean;
+    can_reply: boolean;
+    recipients: { id: number; name: string; read_at: string | null }[] | null;
+    recipient_count: number | null;
+  }[];
+}
+
+/** ตัวเลือกผู้รับแบบกลุ่ม (messages.broadcast) — GET /messages/options */
+export interface MessageOptions {
+  departments: { name: string; count: number }[];
+  divisions: { name: string; count: number }[];
+  branches: { id: number; name: string; count: number }[];
+  groups: { key: string; name: string; count: number }[];
 }

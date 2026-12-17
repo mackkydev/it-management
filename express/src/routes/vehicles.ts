@@ -33,6 +33,9 @@ import { deleteStored, randomString, readStored, writeStored } from "../services
  *     ผู้จองเปลี่ยนรถของการจองที่อนุมัติแล้วไม่ได้ (422 vehicle_locked — ผู้จัดคิวเปลี่ยนได้)
  *   ขอบเขตตามสาขาต่อกลุ่ม (services/booking-scope.ts): branch = เห็น/จองรถสาขาตัวเอง + รถใช้ร่วมกัน, จัดการรถ/จัดคิวเฉพาะสาขาตัวเอง
  *     การจองเก็บสาขาที่ขอใช้ (vehicle_bookings.branch_id) — ยังไม่ระบุรถ = ผู้จัดคิวของสาขานั้น (+ ขอบเขต all) เลือกรถให้
+ *   คืนรถ: POST /vehicle-bookings/:uuid/return { end_mileage } (บังคับ ≥ เลขไมล์เริ่มต้น — ผู้จองหรือผู้จัดคิว) = บันทึกเลขไมล์สิ้นสุด + returned_at
+ *     (ผู้จองบันทึกเลขไมล์สิ้นสุดผ่าน PUT .../mileage = คืนรถเหมือนกัน) — อนุมัติแล้ว + เลยเวลาสิ้นสุด + ยังไม่คืน = เลยกำหนดคืนรถ (OVERDUE):
+ *     แถบแดงในปฏิทินถึงวันนี้, ตัวเลขเมนู /vehicles/mine + /vehicles/dispatch (vehicleBadges), แจ้งผู้จอง + ผู้จัดคิว วันละครั้ง (notifyOverdueVehicles)
  *   ย้ายรถไปสาขาอื่น: POST /vehicles/:id/transfer (ประวัติ vehicle_transfers, GET /vehicles/:id/transfers) — แก้สาขาที่ PUT /vehicles/:id ไม่ได้
  * ประเภทการใช้งาน / รายการเพิ่มเติม = dropdown_options (vehicle_purpose / vehicle_extra) — routes/dropdown-options.ts
  */
@@ -438,16 +441,18 @@ interface BookingRow {
   driver_nickname: string | null;
   cancel_reason: string | null;
   cancelled_name: string | null;
+  returned_at: string | null;
+  returned_name: string | null;
   created_at: string | null;
   updated_at: string | null;
 }
 
 const BOOKING_SELECT = `SELECT m.*, v.name AS vehicle_name, v.plate_no, v.mileage AS vehicle_mileage, v.branch_id AS vehicle_branch_id, bb.name AS branch_name, u.name AS user_name, a.name AS assigned_name,
-    ap.name AS approved_name, rj.name AS rejected_name, cx.name AS cancelled_name, dr.name AS driver_name, dr.nickname AS driver_nickname
+    ap.name AS approved_name, rj.name AS rejected_name, cx.name AS cancelled_name, dr.name AS driver_name, dr.nickname AS driver_nickname, rt.name AS returned_name
   FROM vehicle_bookings m LEFT JOIN vehicles v ON v.id = m.vehicle_id LEFT JOIN branches bb ON bb.id = m.branch_id
   LEFT JOIN users u ON u.id = m.user_id LEFT JOIN users a ON a.id = m.assigned_by
   LEFT JOIN users ap ON ap.id = m.approved_by LEFT JOIN users rj ON rj.id = m.rejected_by LEFT JOIN users cx ON cx.id = m.cancelled_by
-  LEFT JOIN vehicle_drivers dr ON dr.id = m.driver_id`;
+  LEFT JOIN vehicle_drivers dr ON dr.id = m.driver_id LEFT JOIN users rt ON rt.id = m.returned_by`;
 
 /** ยังมีผล (จองช่วงเวลาของรถไว้): รออนุมัติ + อนุมัติแล้ว */
 const ACTIVE = ["pending", "confirmed"];
@@ -476,6 +481,14 @@ const startAt = (b: { start_on: string; start_time: string }) => `${dateOnly(b.s
 const endAt = (b: { end_on: string; end_time: string }) => `${dateOnly(b.end_on)} ${b.end_time}`;
 const isOver = (b: { end_on: string; end_time: string }) => endAt(b) <= localNow();
 const numOrNull = (v: number | null) => (v === null ? null : Number(v));
+/** เลยกำหนดคืนรถ: อนุมัติแล้ว + มีรถ + เลยเวลาสิ้นสุด + ยังไม่กดคืนรถ (เงื่อนไขเดียวกับ OVERDUE) */
+const isOverdue = (b: BookingRow) => b.status === "confirmed" && b.vehicle_id !== null && b.returned_at === null && isOver(b);
+/** SQL เดียวกับ isOverdue (alias m) — พารามิเตอร์ overdueParams() */
+const OVERDUE = "(m.status = 'confirmed' AND m.vehicle_id IS NOT NULL AND m.returned_at IS NULL AND m.deleted_at IS NULL AND (m.end_on < ? OR (m.end_on = ? AND m.end_time <= ?)))";
+const overdueParams = () => {
+  const now = localNow();
+  return [now.slice(0, 10), now.slice(0, 10), now.slice(11)];
+};
 
 async function bookingsJson(rows: BookingRow[], u: UserRow) {
   const s = await scope(u);
@@ -520,6 +533,11 @@ async function bookingsJson(rows: BookingRow[], u: UserRow) {
       cancelled_by: r.cancelled_name,
       cancel_reason: r.cancel_reason,
       cancelled_at: iso(r.cancelled_at),
+      // คืนรถ (บันทึกเลขไมล์สิ้นสุด) / เลยกำหนดคืนรถ
+      returned_at: iso(r.returned_at),
+      returned_by: r.returned_name,
+      is_overdue: isOverdue(r),
+      can_return: allowed && r.status === "confirmed" && r.vehicle_id !== null && r.returned_at === null,
       created_at: iso(r.created_at),
       updated_at: iso(r.updated_at),
       can_edit: allowed && active && !over,
@@ -529,8 +547,8 @@ async function bookingsJson(rows: BookingRow[], u: UserRow) {
       can_delete: allowed && (!active || !over),
       // เลขไมล์บันทึกได้ทั้งระหว่างและหลังใช้งาน (เมื่อมีรถแล้ว)
       // บันทึกเลขไมล์สิ้นสุดได้ครั้งเดียว (ผู้จัดคิวแก้ได้เสมอ) — mileage_due = ถึงเวลาใช้รถแล้วแต่ยังไม่บันทึก (หน้าเว็บเตือน)
-      can_mileage: allowed && r.status === "confirmed" && r.vehicle_id !== null && (r.end_mileage === null || dispatcher),
-      mileage_due: mine && r.status === "confirmed" && r.vehicle_id !== null && r.end_mileage === null && startAt(r) <= localNow(),
+      can_mileage: allowed && r.status === "confirmed" && r.vehicle_id !== null && (r.returned_at === null || dispatcher),
+      mileage_due: mine && r.status === "confirmed" && r.vehicle_id !== null && r.returned_at === null && startAt(r) <= localNow(),
       // ผู้จองเปลี่ยนรถได้ก่อนอนุมัติเท่านั้น — อนุมัติแล้วเปลี่ยนได้เฉพาะผู้จัดคิว
       can_change_vehicle: active && !over && (r.status === "pending" || dispatcher),
       can_assign: dispatcher && active && !over,
@@ -555,7 +573,7 @@ vehicleRoutes.get("/vehicle-bookings", async (req, res) => {
   const u = me(req);
   const f = await validate(
     req.input,
-    { from: ["required", regex(DATE)], to: ["required", regex(DATE)], branch_id: ["nullable", "integer"], include_pending: ["nullable", "boolean"] },
+    { from: ["required", regex(DATE)], to: ["required", regex(DATE)], branch_id: ["nullable", "integer"], include_pending: ["nullable", "boolean"], include_overdue: ["nullable", "boolean"] },
     { locale: req.locale },
   );
   const from = String(f.from);
@@ -567,13 +585,15 @@ vehicleRoutes.get("/vehicle-bookings", async (req, res) => {
   const w = seesWhere(s, filter);
   // ปฏิทิน = อนุมัติแล้ว + รออนุมัติของตัวเอง; ผู้จัดคิว (include_pending) = รออนุมัติของสาขาที่จัดการได้ด้วย (ไว้จัดคิว)
   const mw = managesWhere(s);
+  // include_overdue (ปฏิทินเดือน) = รวมการจองที่เลยกำหนดคืนรถแม้จบก่อนช่วงที่ดู (หน้าเว็บลากแถบแดงถึงวันนี้)
+  const overdue = bool(f.include_overdue);
   const pending = bool(f.include_pending) && dispatches(u) ? `(m.user_id = ? OR ${mw.sql})` : "m.user_id = ?";
   const rows = await select<BookingRow>(
-    `${BOOKING_SELECT} WHERE m.deleted_at IS NULL AND m.start_on <= ? AND m.end_on >= ?
+    `${BOOKING_SELECT} WHERE m.deleted_at IS NULL AND m.start_on <= ? AND ${overdue ? `(m.end_on >= ? OR ${OVERDUE})` : "m.end_on >= ?"}
         AND (m.status = 'confirmed' OR (m.status = 'pending' AND ${pending}))
         AND ${filter ? w.sql : `(${w.sql} OR m.user_id = ?)`}
       ORDER BY m.start_on, m.start_time, v.sort_order, v.name`,
-    [to, from, u.id, ...(bool(f.include_pending) && dispatches(u) ? mw.params : []), ...w.params, ...(filter ? [] : [u.id])],
+    [to, from, ...(overdue ? overdueParams() : []), u.id, ...(bool(f.include_pending) && dispatches(u) ? mw.params : []), ...w.params, ...(filter ? [] : [u.id])],
   );
   res.json({ data: await bookingsJson(rows, u) });
 });
@@ -601,13 +621,17 @@ vehicleRoutes.get("/vehicle-bookings/mine", async (req, res) => {
   res.json({ data: await bookingsJson(await select<BookingRow>(`${BOOKING_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT 500`, params), u) });
 });
 
-/** ผู้จัดคิวรถ: pending = รออนุมัติ (ค่าตั้งต้น — unassigned ชื่อเดิม) / upcoming = อนุมัติแล้วที่ยังไม่จบ */
+/** ผู้จัดคิวรถ: pending = รออนุมัติ (ค่าตั้งต้น — unassigned ชื่อเดิม) / upcoming = อนุมัติแล้วที่ยังไม่จบ / overdue = เลยกำหนดคืนรถ */
 vehicleRoutes.get("/vehicle-bookings/dispatch", async (req, res) => {
   const u = me(req);
   authorize(dispatches(u));
-  const f = await validate(req.input, { status: ["nullable", "in:pending,unassigned,upcoming"] }, { locale: req.locale });
+  const f = await validate(req.input, { status: ["nullable", "in:pending,unassigned,upcoming,overdue"] }, { locale: req.locale });
   // เฉพาะการจองของสาขาที่จัดการได้
   const mw = managesWhere(await scope(u));
+  if (f.status === "overdue") {
+    const rows = await select<BookingRow>(`${BOOKING_SELECT} WHERE ${OVERDUE} AND ${mw.sql} ORDER BY m.end_on, m.end_time LIMIT 500`, [...overdueParams(), ...mw.params]);
+    return void res.json({ data: await bookingsJson(rows, u) });
+  }
   const pending = (f.status ?? "pending") !== "upcoming";
   const where = ["m.deleted_at IS NULL", pending ? "m.status = 'pending'" : "m.status = 'confirmed'", UPCOMING, mw.sql];
   const rows = await select<BookingRow>(`${BOOKING_SELECT} WHERE ${where.join(" AND ")} ORDER BY m.start_on, m.start_time LIMIT 500`, [...upcomingParams(), ...mw.params]);
@@ -1038,32 +1062,56 @@ vehicleRoutes.post("/vehicle-bookings/:uuid/reject", async (req, res) => {
   res.json({ data: json });
 });
 
-/** บันทึกเลขไมล์ (ระหว่าง / หลังใช้งาน) — เจ้าของการจอง หรือผู้จัดคิวรถ */
-vehicleRoutes.put("/vehicle-bookings/:uuid/mileage", async (req, res) => {
+/**
+ * บันทึกเลขไมล์ / คืนรถ — เจ้าของการจอง หรือผู้จัดคิวรถ (อนุมัติแล้ว + มีรถ)
+ *   ผู้จอง: บันทึกเลขไมล์สิ้นสุดได้ครั้งเดียว = คืนรถ (บังคับเลขไมล์สิ้นสุด) — คืนแล้ว = 422 mileage_locked
+ *   ผู้จัดคิว: แก้เลขไมล์ได้เสมอ (รวมเลขไมล์เริ่มต้น) — ใส่เลขไมล์สิ้นสุดของการจองที่ยังไม่คืน = คืนรถแทนผู้จอง
+ *   asReturn (POST .../return) = บังคับเลขไมล์สิ้นสุดทุกคน และต้องยังไม่คืน
+ */
+async function saveMileage(req: Request, asReturn: boolean) {
   const u = me(req);
   const b = await findBooking(req);
   await assertOwner(u, b);
-  if (b.status !== "confirmed" || !b.vehicle_id) throw ValidationError.withMessages({ start_mileage: t(req, "eam.vehicle.mileage_no_vehicle") });
-  // ผู้จองบันทึกเลขไมล์สิ้นสุดได้ครั้งเดียว — ผู้จัดคิวแก้ได้ (รวมเลขไมล์เริ่มต้น)
+  if (b.status !== "confirmed" || !b.vehicle_id) throw ValidationError.withMessages({ end_mileage: t(req, "eam.vehicle.mileage_no_vehicle") });
   const dispatcher = dispatches(u) && managesBooking(await scope(u), b);
-  if (!dispatcher && b.end_mileage !== null) throw ValidationError.withMessages({ end_mileage: t(req, "eam.vehicle.mileage_locked") });
+  if ((asReturn || !dispatcher) && b.returned_at !== null) throw ValidationError.withMessages({ end_mileage: t(req, asReturn ? "eam.vehicle.already_returned" : "eam.vehicle.mileage_locked") });
   const data = await validate(
     req.input,
     {
       start_mileage: ["nullable", "integer", "min:0", `max:${MAX_MILEAGE}`],
-      end_mileage: [dispatcher ? "nullable" : "required", "integer", "min:0", `max:${MAX_MILEAGE}`],
+      end_mileage: [dispatcher && !asReturn ? "nullable" : "required", "integer", "min:0", `max:${MAX_MILEAGE}`],
     },
     { locale: req.locale },
   );
   // เลขไมล์เริ่มต้น = เลขไมล์ล่าสุดของคัน ณ ตอนบันทึก (เลขไมล์สิ้นสุดตอนคืนรถครั้งก่อน) — ผู้จัดคิวระบุเองได้
-  const start = dispatcher && "start_mileage" in req.input ? int(data.start_mileage) : ((await currentMileage(Number(b.vehicle_id))) ?? numOrNull(b.start_mileage));
+  // คืนแล้ว (ผู้จัดคิวแก้) = คงเลขไมล์เริ่มต้นเดิม ไม่ดึงเลขไมล์ล่าสุดที่ตัวเองบันทึกไว้
+  const start =
+    dispatcher && "start_mileage" in req.input
+      ? int(data.start_mileage)
+      : b.returned_at !== null
+        ? numOrNull(b.start_mileage)
+        : ((await currentMileage(Number(b.vehicle_id))) ?? numOrNull(b.start_mileage));
   const end = int(data.end_mileage);
   if (start !== null && end !== null && end < start) throw ValidationError.withMessages({ end_mileage: t(req, "eam.vehicle.mileage_order") });
-  await update("vehicle_bookings", { start_mileage: start, end_mileage: end, updated_at: nowDb() }, "id = ?", [b.id]);
+  const returning = b.returned_at === null && end !== null;
+  const now = nowDb();
+  await update("vehicle_bookings", { start_mileage: start, end_mileage: end, ...(returning ? { returned_at: now, returned_by: u.id } : {}), updated_at: now }, "id = ?", [b.id]);
   await bumpMileage(Number(b.vehicle_id), start, end);
-  await audit(req, { action: "vehicle_booking.mileage", subjectType: "vehicle_booking", subjectId: b.id, before: { start_mileage: numOrNull(b.start_mileage), end_mileage: numOrNull(b.end_mileage) }, after: { start_mileage: start, end_mileage: end } });
+  const before = { start_mileage: numOrNull(b.start_mileage), end_mileage: numOrNull(b.end_mileage) };
+  await audit(req, { action: returning ? "vehicle_booking.returned" : "vehicle_booking.mileage", subjectType: "vehicle_booking", subjectId: b.id, before, after: { start_mileage: start, end_mileage: end, ...(returning ? { overdue: isOverdue(b) } : {}) } });
+  // คืนรถแล้ว = แจ้งเตือนเลยกำหนดคืนรถของทุกคนหมดหน้าที่
+  if (returning) await markNoticesRead("vehicle_booking_id", b.uuid, { events: ["overdue"] });
   const [json] = await bookingsJson([await reload(Number(b.id))], u);
-  res.json({ data: json });
+  return json;
+}
+
+vehicleRoutes.put("/vehicle-bookings/:uuid/mileage", async (req, res) => {
+  res.json({ data: await saveMileage(req, false) });
+});
+
+/** คืนรถ { end_mileage } (บังคับ ≥ เลขไมล์เริ่มต้น) — ผู้จอง หรือผู้จัดคิวคืนแทน */
+vehicleRoutes.post("/vehicle-bookings/:uuid/return", async (req, res) => {
+  res.json({ data: await saveMileage(req, true) });
 });
 
 vehicleRoutes.post("/vehicle-bookings/:uuid/cancel", async (req, res) => {
@@ -1240,7 +1288,7 @@ vehicleRoutes.delete("/vehicle-drivers/:id", async (req, res) => {
   res.status(204).end();
 });
 
-/** ตัวเลขเมนู "จัดคิวรถ" = การจองรออนุมัติที่ยังไม่จบ ของสาขาที่ผู้จัดคิวดูแล (เงื่อนไขเดียวกับผู้รับแจ้งเตือน requested) */
+/** การจองรออนุมัติที่ยังไม่จบ ของสาขาที่ผู้จัดคิวดูแล (เงื่อนไขเดียวกับผู้รับแจ้งเตือน requested) */
 export async function pendingVehicleBookings(u: UserRow): Promise<number> {
   const mw = managesWhere(await scope(u));
   return Number(
@@ -1250,4 +1298,43 @@ export async function pendingVehicleBookings(u: UserRow): Promise<number> {
       [...upcomingParams(), ...mw.params],
     ),
   );
+}
+
+/**
+ * ตัวเลขเมนู: /vehicles/mine = การจองของฉันที่เลยกำหนดคืนรถ (แท็บ "ผ่านไปแล้ว" — /vehicles/mine?status=past),
+ * /vehicles/dispatch = รออนุมัติ + เลยกำหนดคืนรถของสาขาที่ดูแล (vehicle.dispatch — แท็บ ?status=pending / ?status=overdue)
+ * เงื่อนไขเดียวกับผู้รับแจ้งเตือน (notifyOverdueVehicles / notifyDispatchers)
+ */
+export async function vehicleBadges(u: UserRow): Promise<Record<string, number>> {
+  const p = overdueParams();
+  const mine = Number(await scalar(`SELECT COUNT(*) FROM vehicle_bookings m WHERE m.user_id = ? AND ${OVERDUE}`, [u.id, ...p]));
+  const out: Record<string, number> = { "/vehicles/mine": mine, "/vehicles/mine?status=past": mine };
+  if (dispatches(u)) {
+    const mw = managesWhere(await scope(u));
+    const pending = await pendingVehicleBookings(u);
+    const overdue = Number(await scalar(`SELECT COUNT(*) FROM vehicle_bookings m LEFT JOIN vehicles v ON v.id = m.vehicle_id WHERE ${OVERDUE} AND ${mw.sql}`, [...p, ...mw.params]));
+    out["/vehicles/dispatch"] = pending + overdue;
+    out["/vehicles/dispatch?status=pending"] = pending;
+    out["/vehicles/dispatch?status=overdue"] = overdue;
+  }
+  return out;
+}
+
+/**
+ * แจ้งเตือนเลยกำหนดคืนรถ (ผู้จอง + ผู้จัดคิวของสาขา — dispatchersFor) วันละครั้งต่อรายการ — เรียกจาก scheduler ทุกชั่วโมง
+ * แจ้งเตือนเลยกำหนดของวันก่อนอ่านแล้ว (เหลือของวันนี้รายการเดียว); คืนจำนวนรายการที่แจ้ง
+ */
+export async function notifyOverdueVehicles(): Promise<number> {
+  const today = localNow().slice(0, 10);
+  const rows = await select<BookingRow>(
+    `${BOOKING_SELECT} WHERE ${OVERDUE} AND (m.overdue_notified_on IS NULL OR m.overdue_notified_on < ?) ORDER BY m.end_on, m.end_time`,
+    [...overdueParams(), today],
+  );
+  for (const r of rows) {
+    await markNoticesRead("vehicle_booking_id", r.uuid, { events: ["overdue"] });
+    const ids = [...new Set([Number(r.user_id), ...(await dispatchersFor(branchOf(r.branch_id)))])];
+    await notifyUsers(ids, "vehicle.overdue", { ...noticeData({ name: r.user_name ?? "" } as UserRow, r, "overdue"), owner: r.user_name ?? "" });
+    await exec("UPDATE vehicle_bookings SET overdue_notified_on = ? WHERE id = ?", [today, r.id]);
+  }
+  return rows.length;
 }

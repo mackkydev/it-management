@@ -1,13 +1,17 @@
 name: it-system
 
 services:
-  # ฐานข้อมูลหลัก — MySQL 8.4 LTS
+  # ฐานข้อมูลทางเลือก — MySQL 8.4 LTS (profile mysql ไม่ขึ้นเอง)
+  # ใช้ MySQL แทน PostgreSQL: ใน .env ข้าง docker-compose.yml ตั้ง
+  #   IT_DB_CLIENT=mysql  IT_DB_HOST=mysql  IT_DB_PORT=3306  COMPOSE_PROFILES=mysql
+  #   คำสั่งที่ใส่ --profile เอง (เช่น --profile web) จะแทนที่ COMPOSE_PROFILES → ต้องใส่ --profile mysql ด้วย
   # utf8mb4_0900_as_ci = ไม่สนตัวพิมพ์เล็ก-ใหญ่ แต่แยกวรรณยุกต์/สระไทย (ai_ci จะถือว่า "ขาย" = "ข่าย")
   # ครั้งแรกที่สร้าง volume: docker/mysql/init.sh สร้างฐาน it_system_test / it_system_shadow ให้ it_app
   mysql:
     image: mysql:8.4
     container_name: it_mysql
     restart: unless-stopped
+    profiles: ["mysql"]
     environment:
       MYSQL_ROOT_PASSWORD: ${IT_DB_ROOT_PASSWORD:-root_change_me}
       MYSQL_DATABASE: it_system
@@ -29,16 +33,14 @@ services:
       timeout: 5s
       retries: 30
 
-  # ฐานข้อมูลทางเลือก — PostgreSQL 18 (เทียบกับ MySQL ได้: ข้อมูลแยก volume it_pgsql ไม่แตะฐานเดิม)
-  # เปิด: docker compose --profile postgres up -d pgsql  แล้วตั้ง IT_DB_CLIENT=postgres ใน .env ข้าง docker-compose.yml
-  #       (express ชี้ไปที่ pgsql:5432 — ดู express/prisma/postgres/README.md)
+  # ฐานข้อมูลหลัก — PostgreSQL 18 (ขึ้นเองกับ docker compose up -d, ข้อมูลอยู่ใน volume it_pgsql)
+  #   รายละเอียด schema/migration ดู express/prisma/postgres/README.md
   # ข้อความทุกคอลัมน์เป็น citext = ไม่สนตัวพิมพ์เหมือน utf8mb4_0900_as_ci ของ MySQL
   # ครั้งแรกที่สร้าง volume: docker/pgsql/init.sh สร้าง it_app + ฐาน it_system / it_system_test / it_system_shadow
   pgsql:
     image: postgres:18-alpine
     container_name: it_pgsql
     restart: unless-stopped
-    profiles: ["postgres"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${IT_DB_ROOT_PASSWORD:-root_change_me}
@@ -52,7 +54,8 @@ services:
       - it_pgsql:/var/lib/postgresql
       - ./docker/pgsql/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d it_system"]
+      # ตรวจผ่าน TCP — ช่วง init ครั้งแรกยังไม่รับ TCP จึงไม่ถูกนับว่าพร้อมก่อนสร้างฐานเสร็จ
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d it_system"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -93,11 +96,11 @@ services:
     env_file:
       - ./express/.env
     environment:
-      # ค่าที่ต่างจากตอนรันบนเครื่อง (express/.env ชี้ 127.0.0.1:3308)
-      # PostgreSQL: ตั้งใน .env ข้าง docker-compose.yml → IT_DB_CLIENT=postgres, IT_DB_HOST=pgsql, IT_DB_PORT=5432
-      DB_CLIENT: ${IT_DB_CLIENT:-mysql}
-      DB_HOST: ${IT_DB_HOST:-mysql}
-      DB_PORT: ${IT_DB_PORT:-3306}
+      # ค่าที่ต่างจากตอนรันบนเครื่อง (express/.env) — ตั้งต้นต่อ PostgreSQL
+      # ใช้ MySQL: ดูหมายเหตุที่ service mysql
+      DB_CLIENT: ${IT_DB_CLIENT:-postgres}
+      DB_HOST: ${IT_DB_HOST:-pgsql}
+      DB_PORT: ${IT_DB_PORT:-5432}
       PORT: "8020"
       FILES_ROOT: /data/private
       SKIP_ENV_FILES: "1"
@@ -108,11 +111,11 @@ services:
     ports:
       - "127.0.0.1:8020:8020"
     depends_on:
-      mysql:
-        condition: service_healthy
       pgsql:
         condition: service_healthy
-        required: false # มีผลเฉพาะเมื่อเปิด profile postgres
+      mysql:
+        condition: service_healthy
+        required: false # มีผลเฉพาะเมื่อเปิด profile mysql
 
   # หน้าเว็บ (Next.js standalone) สำหรับเครื่องจริง — profile web: docker compose --profile web up -d --build
   # เครื่องพัฒนาใช้ npm run dev ตามเดิม (service นี้ไม่ขึ้นเองกับ docker compose up -d)
@@ -137,6 +140,7 @@ services:
     image: phpmyadmin:5
     container_name: it_phpmyadmin
     restart: unless-stopped
+    profiles: ["mysql"] # ใช้ได้เฉพาะ MySQL
     environment:
       PMA_HOST: mysql
       PMA_PORT: "3306"
@@ -147,18 +151,19 @@ services:
       mysql:
         condition: service_healthy
 
-  # จัดการฐานข้อมูลผ่านเว็บ (ทางเลือกเบากว่า phpMyAdmin) — PostgreSQL ก็ใช้ได้: ระบบ PostgreSQL, เซิร์ฟเวอร์ pgsql
-  # login: ระบบ MySQL, เซิร์ฟเวอร์ mysql, ผู้ใช้ it_app (หรือ root), ฐาน it_system
+  # จัดการฐานข้อมูลผ่านเว็บ
+  # login: ระบบ PostgreSQL, เซิร์ฟเวอร์ pgsql, ผู้ใช้ it_app (หรือ postgres), ฐาน it_system
+  #   (MySQL: ระบบ MySQL, เซิร์ฟเวอร์ mysql)
   adminer:
     image: adminer:5
     container_name: it_adminer
     restart: unless-stopped
     environment:
-      ADMINER_DEFAULT_SERVER: mysql
+      ADMINER_DEFAULT_SERVER: pgsql
     ports:
       - "127.0.0.1:8081:8080" # bind เฉพาะ localhost
     depends_on:
-      mysql:
+      pgsql:
         condition: service_healthy
 
   # ฐานเดิม (MariaDB) — เก็บไว้เป็นสำรองหลังย้ายไป PostgreSQL ไม่ได้เปิดตามปกติ
@@ -185,7 +190,7 @@ services:
       retries: 20
 
 volumes:
-  it_mysql:
-  it_pgsql: # ข้อมูล PostgreSQL 18 (ทางเลือก DB_CLIENT=postgres)
+  it_pgsql: # ข้อมูล PostgreSQL 18 (ฐานหลัก)
+  it_mysql: # ข้อมูล MySQL (ทางเลือก DB_CLIENT=mysql)
   it_pg: # ข้อมูล PostgreSQL เดิม (สำรอง)
   it_db: # ข้อมูล MariaDB เดิม (สำรอง)

@@ -29,10 +29,14 @@ const CHALLENGE_COOKIE = "eam_2fa";
 type LoginResult = { token: string; expires_at: string; user: User; recovery_codes?: string[]; password_expired?: boolean; password_change_required?: boolean };
 type LoginResponse = LoginResult | { two_factor: "verify" | "setup"; challenge: string };
 
-/** cookie ต้องเป็น Secure เสมอ ยกเว้นเปิดผ่าน localhost (เครื่องพัฒนา) */
+/** IP วง LAN ส่วนตัว (RFC1918) — ไม่นับ 127.0.0.0/8 เพราะเช็คแยกไว้แล้วว่าเป็น localhost */
+const PRIVATE_LAN_HOST = /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
+
+/** cookie ต้องเป็น Secure เสมอ ยกเว้นเปิดผ่าน localhost หรือ IP วง LAN (ทดสอบข้ามเครื่องก่อนขึ้นระบบจริง — HTTP ล้วน จึงตั้ง Secure ไม่ได้) */
 async function secureCookie(): Promise<boolean> {
   const host = ((await headers()).get("host") ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "").toLowerCase();
-  return !(host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost"));
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost")) return false;
+  return !PRIVATE_LAN_HOST.test(host);
 }
 
 /** cookie ของ session: httpOnly + SameSite=Lax และ Secure (ยกเว้น localhost) */

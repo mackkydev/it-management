@@ -234,6 +234,20 @@ export const ClipboardIcon = (p: P) => (
   </Icon>
 );
 
+export const MailIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+  </Icon>
+);
+
+export const ReplyIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M9 17 4 12l5-5" />
+    <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+  </Icon>
+);
+
 export const InboxIcon = (p: P) => (
   <Icon {...p}>
     <path d="M22 12h-6l-2 3h-4l-2-3H2" />
@@ -366,6 +380,13 @@ export const PanelExpandIcon = (p: P) => (
 export const CheckIcon = (p: P) => (
   <Icon {...p}>
     <path d="M20 6 9 17l-5-5" />
+  </Icon>
+);
+
+/** ถูกสองชั้น — ข้อความที่ผู้รับอ่านครบแล้ว */
+export const CheckCheckIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16" />
   </Icon>
 );
 

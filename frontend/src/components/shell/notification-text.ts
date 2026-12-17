@@ -49,6 +49,13 @@ export function notificationText(n: AppNotification, t: TFunction, date: (iso: s
       ticket: d.ticket_no ?? "",
     });
   }
+  if (n.data.kind === "message") {
+    return t(`notifications.message.${n.data.event}` as MessageKey, { actor: n.data.actor, subject: n.data.subject ?? "" });
+  }
+  if (n.data.kind === "onboarding") {
+    const d = n.data;
+    return t(`notifications.onboarding.${d.event}`, { actor: d.actor ?? "", employee: d.employee, no: d.doc_no });
+  }
   if (n.data.kind === "repair_order") {
     const d = n.data;
     return t("notifications.repairOrder.follow_up", { item: d.item, vendor: d.vendor, sent: date(d.sent_on), days: d.days });
@@ -79,6 +86,8 @@ export function notificationHref(n: AppNotification): string {
   if (n.data.kind === "vehicle") {
     // รออนุมัติ → หน้าอนุมัติของการจองนั้น (เห็นคิวรถทั้งวัน), ไม่อนุมัติ/ยกเลิก → แท็บยกเลิก
     if (n.data.event === "requested") return `/vehicles/dispatch/${n.data.vehicle_booking_id}`;
+    // เลยกำหนดคืนรถ: ผู้จัดคิว → แท็บเลยกำหนด (ผู้จองถูกพาไปการจองของฉัน — ลิงก์เดียวกัน redirect ตามสิทธิ์)
+    if (n.data.event === "overdue") return "/vehicles/dispatch?status=overdue";
     return n.data.event === "cancelled" || n.data.event === "rejected" ? "/vehicles/mine?status=cancelled" : "/vehicles/mine";
   }
   // จอง ZOOM → หน้ารายละเอียดของการจองนั้น (ฝ่าย IT รับงาน / ส่งลิงก์, ผู้จองดูลิงก์ / เหตุผล)
@@ -102,8 +111,12 @@ export function notificationHref(n: AppNotification): string {
     if (n.data.event === "rejected" || n.data.event === "ended") return "/loans/mine?status=past";
     return "/loans/mine";
   }
+  // ใบคำขอสิทธิ์พนักงานใหม่ → หน้ารายละเอียด
+  if (n.data.kind === "onboarding") return `/onboarding/${n.data.onboarding_id}`;
   // รายการส่งซ่อมถึงกำหนดตามงาน → หน้ารายละเอียด (รับคืน / แก้จำนวนวันตามงาน)
   if (n.data.kind === "repair_order") return `/it/repair-orders/${n.data.repair_order_id}`;
+  // ข้อความ → เปิดเรื่องนั้น (อ่านแล้ว = ซองจดหมายบนชื่อหาย)
+  if (n.data.kind === "message") return `/messages/${n.data.message_id}`;
   // การจองห้องประชุมที่ผู้จัดการแก้/ยกเลิก/ลบ → การจองของฉัน (ยกเลิก = แท็บยกเลิกแล้ว)
   if (n.data.kind === "meeting") return n.data.event === "cancelled" ? "/meeting-rooms/mine?status=cancelled" : "/meeting-rooms/mine";
   return "/contracts";

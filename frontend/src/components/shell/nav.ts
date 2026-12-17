@@ -12,6 +12,7 @@ import {
   HistoryIcon,
   InboxIcon,
   KeyIcon,
+  MailIcon,
   ListIcon,
   MapPinIcon,
   PlusIcon,
@@ -24,6 +25,7 @@ import {
   CarIcon,
   ShieldIcon,
   TruckIcon,
+  UserIcon,
   UsersIcon,
   WrenchIcon,
   VideoIcon,
@@ -69,6 +71,14 @@ export const NAV: NavGroup[] = [
     items: [{ label: "nav.dashboard", href: "/dashboard", icon: GaugeIcon }],
   },
   {
+    // ข้อความ — ทุกคน: กล่องข้อความเข้า / ส่งแล้ว + เขียนข้อความ (messages.send) — ตัวเลข = ยังไม่อ่าน (เท่ากับซองจดหมายบนชื่อผู้ใช้)
+    id: "messages",
+    label: "nav.messages",
+    icon: MailIcon,
+    direct: true,
+    items: [{ label: "nav.messages", href: "/messages", icon: MailIcon }],
+  },
+  {
     // มุมผู้แจ้ง — ทุกคนรวมฝ่าย IT (ฝ่าย IT แจ้งงานเองได้): แจ้งใหม่ / ใบที่ฉันแจ้ง / รอฉันอนุมัติ
     id: "requests",
     label: "nav.requests",
@@ -78,6 +88,8 @@ export const NAV: NavGroup[] = [
       // ใบแจ้งงาน: ใบที่ฉันแจ้ง (ทุกคน) + แท็บ "ทั้งหมด" สำหรับผู้ดูแลระบบ / เจ้าหน้าที่ IT (/tickets/all — ตัวกรองครบ)
       { label: "nav.ticketMine", href: "/tickets", icon: InboxIcon },
       { label: "nav.ticketApprovals", href: "/tickets/approvals", icon: CheckCircleIcon, visible: (u) => Boolean(u.can_approve) || has(u, "tickets.approve_any") },
+      // สิทธิ์พนักงานใหม่ — ใบคำขออุปกรณ์สำนักงานและสิทธิ์การเข้าถึงข้อมูลในระบบ (FM-HRM-03) + พิมพ์แบบฟอร์ม (ผู้แจ้ง onboarding.create / ดูทั้งหมด onboarding.view / ฝ่ายบุคคล onboarding.manage / ฝ่าย IT onboarding.it)
+      { label: "nav.onboarding", href: "/onboarding", icon: UserIcon, visible: (u) => has(u, "onboarding.create") || has(u, "onboarding.view") || has(u, "onboarding.manage") || has(u, "onboarding.it") },
     ],
   },
   {
@@ -265,6 +277,7 @@ const ROUTE_OWNERS: Record<string, string> = {
 const RECORD_PAGES = [
   /^\/(tickets|leave|loans)\/[0-9a-f-]{36}(\/|$)/i,
   /^\/(meeting-rooms|vehicles|zoom)\/bookings\//,
+  /^\/messages\/[0-9a-f-]{36}$/i,
   /^\/users\/\d+\/permissions$/,
 ];
 

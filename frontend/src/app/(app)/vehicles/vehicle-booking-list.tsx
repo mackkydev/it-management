@@ -40,6 +40,8 @@ export function VehicleBookingList({ items, vehicles, mode, busy = [] }: { items
           {b.reject_reason && <span className="mt-1 block max-w-64 whitespace-normal text-xs text-muted">{b.reject_reason}</span>}
         </>
       );
+    // เลยกำหนดคืนรถ (อนุมัติแล้ว เลยเวลาสิ้นสุด ยังไม่กดคืนรถ)
+    if (b.is_overdue) return badge(`${tone.danger.badge} font-semibold`, t("vehicle.mileage.overdue"));
     const [cls, key] = b.status === "cancelled" ? [tone.idle.badge, "cancelled"] : b.is_over ? [tone.info.badge, "over"] : [tone.success.badge, "confirmed"];
     return badge(cls, t(`meeting.booking.statuses.${key as "confirmed" | "cancelled" | "over"}`));
   };
@@ -111,15 +113,20 @@ export function VehicleBookingList({ items, vehicles, mode, busy = [] }: { items
           {t("meeting.booking.edit")}
         </Link>
       )}
-      {/* ถึงเวลาใช้รถแล้วแต่ยังไม่บันทึกเลขไมล์ = ปุ่มกะพริบเตือน / บันทึกแล้ว = ดูรายละเอียดอย่างเดียว */}
-      <button
-        type="button"
-        onClick={() => setSelected(b)}
-        className={`${b.mileage_due && mode === "mine" ? `${btn.primary} animate-pulse` : btn.secondary} ${btn.sm} whitespace-nowrap`}
-      >
-        {b.can_mileage && mode === "mine" ? <GaugeIcon width={14} height={14} /> : <EyeIcon width={14} height={14} />}
-        {b.can_mileage && mode === "mine" ? t(b.mileage_due ? "vehicle.mileage.recordNow" : "vehicle.mileage.record") : t("vehicle.detail.details")}
-      </button>
+      {/* คืนรถ (กรอกเลขไมล์สิ้นสุดในกล่องรายละเอียด): ถึงเวลาใช้รถแล้วยังไม่คืน = กะพริบ, เลยกำหนด = ปุ่มแดง / ผู้จัดคิว: แท็บเลยกำหนดคืนแทนได้ */}
+      {(() => {
+        const returnBtn = b.can_return && (mode === "mine" ? b.mileage_due || b.is_overdue : b.is_overdue);
+        return (
+          <button
+            type="button"
+            onClick={() => setSelected(b)}
+            className={`${returnBtn ? `${b.is_overdue ? btn.danger : btn.primary} animate-pulse` : btn.secondary} ${btn.sm} whitespace-nowrap`}
+          >
+            {returnBtn ? <GaugeIcon width={14} height={14} /> : <EyeIcon width={14} height={14} />}
+            {returnBtn ? t(mode === "mine" ? "vehicle.mileage.returnNow" : "vehicle.mileage.returnButton") : t("vehicle.detail.details")}
+          </button>
+        );
+      })()}
     </div>
   );
 

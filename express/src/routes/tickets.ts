@@ -1,3 +1,4 @@
+import { unreadMessageCount } from "./messages.js";
 import { config } from "../config.js";
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
@@ -19,13 +20,14 @@ import { audit } from "../services/audit.js";
 import { scopeWhere } from "../services/manage-scope.js";
 import { usersWithPermissions } from "../services/permissions.js";
 import { markNoticesRead, notifyUsers, TICKET_ACTIVITY } from "../services/notifications.js";
+import { onboardingCounts, onboardingTicketClosed } from "../services/onboarding-workflow.js";
 import { busyOf, datesBetween } from "../services/calendar.js";
 import { kpiPendingCount, MAX_WORK_SPAN_DAYS } from "../services/kpi.js";
 import { missingAssetCount, OWN_SQL } from "./assets.js";
 import { expiringContractCount } from "./it-data.js";
 import { expiringLicenseCount } from "../services/licenses.js";
 import { approverCandidates, planFor, snapshotPlan, ticketSteps, withChosenApprover } from "../services/approval-routes.js";
-import { pendingVehicleBookings } from "./vehicles.js";
+import { vehicleBadges } from "./vehicles.js";
 import { dueFollowUpCount, repairOrderIdForTicket, repairOrdersForTicket, returnedPartsForTicket } from "./repair-orders.js";
 import { zoomBadges } from "./zoom.js";
 import { loanBadges } from "./loans.js";
@@ -231,6 +233,8 @@ async function detail(t: TicketRow, viewer: UserRow) {
     // ใบงานของการจอง ZOOM: จัดการที่หน้า ZOOM (อ่านอย่างเดียวในหน้านี้)
     zoom_booking_id: isZoomTicket(t) ? ((await first<{ uuid: string }>("SELECT uuid FROM zoom_bookings WHERE ticket_id = ?", [t.id]))?.uuid ?? null) : null,
     can_zoom_approve: isZoomTicket(t) && canCloseResult(viewer, t),
+    // ใบงานที่เปิดจากใบคำขอสิทธิ์พนักงานใหม่ (FM-HRM-03) — ลิงก์กลับไปดูแบบฟอร์มเต็ม (เฉพาะผู้มีสิทธิ์ดูใบคำขอ)
+    onboarding: t.type === "grant_access" && (can(viewer, "onboarding.view") || can(viewer, "onboarding.manage")) ? ((await first<{ id: number; doc_no: string }>("SELECT id, doc_no FROM onboarding_requests WHERE ticket_id = ? AND deleted_at IS NULL", [t.id])) ?? null) : null,
     can_edit_calendar: canEditOnsite(viewer, t),
     // ผู้ร่วมดำเนินการ — ผู้รับงานเลือกเพิ่มตอนรับงาน / แก้ภายหลัง (ตัวเลือก = เจ้าหน้าที่ IT)
     helpers: await helpersOf(t.id),
@@ -439,24 +443,33 @@ async function counts(u: UserRow) {
  *   /it/queue          คิวงาน IT: ใบที่ยังไม่มีผู้รับ (ถ้าเป็นเจ้าหน้าที่ IT ที่รับงานได้) + รอหัวหน้า IT อนุมัติผล (ถ้าเป็นหัวหน้า IT)
  *   /kpi               ใบงานของฉันที่ผู้จัดการ IT อนุมัติผลแล้วแต่ยังไม่กรอก Complexity ใน KPI (KPI_TICKET_STATUSES)
  *                      — ใบงานหลายวันนับตามวันที่ยังไม่กรอก (kpiPendingCount)
- *   /vehicles/dispatch การจองรถที่ยังไม่ระบุรถ (ผู้จัดคิวรถ)
+ *   /vehicles/dispatch การจองรถรออนุมัติ + เลยกำหนดคืนรถ (ผู้จัดคิวรถ), /vehicles/mine ของฉันที่เลยกำหนดคืนรถ (routes/vehicles.ts vehicleBadges)
  *   /loans/mine, /loans/manage  ยืมอุปกรณ์ IT (routes/loans.ts loanBadges)
  *   /zoom/manage       คำขอจอง ZOOM รอรับงาน + งานที่ฉันรับแล้วยังไม่ส่งลิงก์ (zoom.manage — routes/zoom.ts zoomBadges)
  *   /assets            สินทรัพย์ที่ต้องเพิ่ม: เลขทรัพย์สินจากใบแจ้งซ่อมที่ไม่พบในระบบ (assets.create — missingAssetCount)
  *   /licenses          ซอฟต์แวร์ License กำลังจะหมดอายุ ที่ยังไม่ต่อสัญญา/ยกเลิก (assets.update — expiringLicenseCount)
  *   /contracts         สัญญา vendor ใกล้หมดอายุ (contracts.update — expiringContractCount)
+ *   /messages          ข้อความที่ยังไม่อ่าน (ทุกคน — routes/messages.ts unreadMessageCount)
  * หน้าที่มีแท็บแสดงตัวเลขเดียวกันบนแท็บนั้น (กฎ: เมนูที่มีแจ้งเตือน = ตัวเลขที่เมนู + ที่แท็บ)
  */
 ticketRoutes.get("/menu-badges", async (req, res) => {
   const u = me(req);
+  // ข้อความที่ยังไม่อ่าน (ซองจดหมายบนชื่อผู้ใช้ + เมนูข้อความ) — ผู้ตรวจสอบก็ได้รับข้อความ
+  const messages = await unreadMessageCount(u.id);
   // ผู้ตรวจสอบไม่มีงานรอทำ
-  if (isReadOnly(u)) return void res.json({ data: {} });
+  if (isReadOnly(u)) return void res.json({ data: { "/messages": messages } });
   const count = async (sql: string, params: unknown[] = []) => Number(await scalar(`SELECT COUNT(*) FROM it_tickets t WHERE ${NOT_ZOOM} AND ${sql}`, params));
   const ap = approvalsWhere(u);
   const data: Record<string, number> = {
     "/tickets": await count(MINE_ACTION_SQL, [u.id]),
     "/tickets/approvals": await count(ap.sql, ap.params),
+    "/messages": messages,
   };
+  // สิทธิ์พนักงานใหม่: ฝ่ายบุคคล = รอตรวจ/ส่ง + รอรับงาน, ฝ่าย IT = รอรับงาน + ที่ฉันรับไว้ (onboardingCounts)
+  if (can(u, "onboarding.manage") || can(u, "onboarding.it")) {
+    const oc = await onboardingCounts(u);
+    data["/onboarding"] = oc.submitted + oc.it_done + oc.sent_to_it + oc.in_progress;
+  }
   if (can(u, "it_tickets.queue")) {
     // เฉพาะผู้ที่เกี่ยวข้องโดยตรง = คนเดียวกับผู้รับแจ้งเตือนใน notify (ผู้รับงาน / acceptors / closers)
     //   คิวงานของฉัน = ใบที่ฉันเป็นผู้รับงาน, คิวงาน IT = ใบที่ยังไม่มีผู้รับ (เจ้าหน้าที่ IT ที่รับงานได้) + รออนุมัติผล (หัวหน้า IT)
@@ -506,8 +519,8 @@ ticketRoutes.get("/menu-badges", async (req, res) => {
       [u.id, u.id, ...(can(u, "leave.approve_any") ? leaveAny.params : [])],
     ),
   );
-  // การจองรถที่ยังไม่ระบุรถ (ผู้จัดคิวรถ) — ผู้รับแจ้งเตือน "รอจัดรถ" = ผู้มีสิทธิ์ vehicle.dispatch เหมือนกัน
-  if (can(u, "vehicle.dispatch")) data["/vehicles/dispatch"] = await pendingVehicleBookings(u);
+  // จองรถ: ผู้จัดคิว = รออนุมัติ + เลยกำหนดคืนรถ, ผู้จอง = ของฉันที่เลยกำหนดคืนรถ (routes/vehicles.ts vehicleBadges)
+  Object.assign(data, await vehicleBadges(u));
   // ยืมอุปกรณ์ IT: ของฉันที่เกินกำหนดคืน / ผู้จัดการ: รอส่งมอบที่ถึงวันแล้ว + เกินกำหนดคืน
   Object.assign(data, await loanBadges(u));
   Object.assign(data, await zoomBadges(u));
@@ -921,7 +934,7 @@ ticketRoutes.post("/tickets", async (req, res) => {
 export async function createSystemTicket(
   req: Request,
   requester: UserRow,
-  opts: { typeOther: string; details: string; assigneeId: number | null; comment: string },
+  opts: { typeOther: string; details: string; assigneeId: number | null; comment: string; grantAccess?: { th: string; en: string | null } },
 ): Promise<{ id: number; uuid: string; ticket_no: string }> {
   const assigneeId = opts.assigneeId && (await first(`SELECT 1 AS x FROM users WHERE id = ? AND ${IT_STAFF_WHERE}`, [opts.assigneeId])) ? opts.assigneeId : null;
   const created = await transaction(async () => {
@@ -931,8 +944,10 @@ export async function createSystemTicket(
     const id = await insert("it_tickets", {
       uuid,
       ticket_no: ticketNo,
-      type: "other",
-      type_other: opts.typeOther.slice(0, 255),
+      // grantAccess = เรื่อง เพิ่มสิทธิ์ (1.1) พร้อมชื่อ-สกุลไทย/อังกฤษ เช่น ใบคำขอสิทธิ์พนักงานใหม่ FM-HRM-03
+      ...(opts.grantAccess
+        ? { type: "grant_access", person_name_th: opts.grantAccess.th.slice(0, 255), person_name_en: opts.grantAccess.en?.slice(0, 255) ?? null }
+        : { type: "other", type_other: opts.typeOther.slice(0, 255) }),
       status: "approved",
       requester_id: requester.id,
       branch_id: requester.branch_id,
@@ -1446,6 +1461,7 @@ export async function autoCloseTickets(): Promise<number> {
     });
     await notify({ ...t, status: "completed" }, "closed", null);
     await vpnTicketReceived(t.id);
+    await onboardingTicketClosed(t.id, null);
     closed++;
   }
   return closed;
@@ -1466,6 +1482,8 @@ ticketRoutes.post("/tickets/:uuid/confirm-close", async (req, res) => {
   await notify({ ...t, status: "completed" }, "confirmed", u);
   // ใบขอใช้ VPN: ผู้ขอกดรับงาน = ได้รับ VPN แล้ว (ดูรหัสได้)
   await vpnTicketReceived(t.id);
+  // ใบคำขอสิทธิ์พนักงานใหม่: ฝ่ายบุคคลกดรับงาน = ใบคำขอเสร็จสิ้น + แจ้งผู้แจ้ง
+  await onboardingTicketClosed(t.id, { id: u.id, name: u.name });
   await respondDetail(req, res, t.id);
 });
 

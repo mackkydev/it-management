@@ -50,9 +50,11 @@ interface Props {
   groupOptions?: { key: string; name_th: string; name_en: string }[];
   /** ผู้ทำเป็นผู้ดูแลระบบ — ตั้งตำแหน่งผู้ดูแลระบบได้ */
   superAdmin?: boolean;
+  /** ค่าตั้งต้นตอนเพิ่มใหม่ เช่น จากใบคำขอสิทธิ์พนักงานใหม่ (FM-HRM-03) — แก้ได้ก่อนบันทึก */
+  initial?: Partial<UserFormValues>;
 }
 
-export function UserForm({ user, isSelf = false, canDelete = false, branches, routes, departments, divisions, canAssign = false, groupOptions = [], roleNames, statusCards, superAdmin = false }: Props) {
+export function UserForm({ user, isSelf = false, canDelete = false, branches, routes, departments, divisions, canAssign = false, groupOptions = [], roleNames, statusCards, superAdmin = false, initial }: Props) {
   const { t, locale } = useI18n();
   const [groups, setGroups] = useState<string[]>([]);
   const confirm = useConfirm();
@@ -76,6 +78,7 @@ export function UserForm({ user, isSelf = false, canDelete = false, branches, ro
     division: user?.division ?? "",
     supervisor_id: user?.supervisor_id ? String(user.supervisor_id) : "",
     approval_route_id: user?.approval_route_id ? String(user.approval_route_id) : "",
+    ...(user ? {} : initial),
   });
   const [supervisor, setSupervisor] = useState(user?.supervisor ?? null);
   const [errors, setErrors] = useState<Errors>({});

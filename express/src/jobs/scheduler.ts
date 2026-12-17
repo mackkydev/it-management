@@ -2,6 +2,7 @@ import { config } from "../config.js";
 import { syncDueConnections } from "../services/directory-sync.js";
 import { notifyExpiring } from "./notify-expiring.js";
 import { notifyOverdueLoans } from "../routes/loans.js";
+import { notifyOverdueVehicles } from "../routes/vehicles.js";
 import { notifyRepairFollowUps } from "../routes/repair-orders.js";
 import { autoCloseTickets } from "../routes/tickets.js";
 import { expireZoomBookings } from "../routes/zoom.js";
@@ -63,6 +64,9 @@ export function startScheduler(): void {
     try {
       const n = await notifyOverdueLoans();
       if (n) console.info(`[scheduler] overdue equipment loans: notified ${n}`);
+      // จองรถเลยกำหนดคืนรถ (ยังไม่กดคืนรถ) — แจ้งผู้จอง + ผู้จัดคิว วันละครั้งต่อรายการ
+      const cars = await notifyOverdueVehicles();
+      if (cars) console.info(`[scheduler] overdue vehicle bookings: notified ${cars}`);
       // VPN ใกล้หมดอายุ / หมดอายุ — แจ้งครั้งเดียวต่อวันหมดอายุ
       const v = await notifyVpnExpiry();
       if (v) console.info(`[scheduler] VPN expiry: notified ${v}`);

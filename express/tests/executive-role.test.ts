@@ -67,7 +67,7 @@ describe("auditor (read-only on every page)", () => {
     expect((await auditor.delete(`/api/v1/assets/${pc.uuid}`)).status).toBe(403);
     expect((await auditor.post(`/api/v1/assets/${pc.uuid}/license-key`)).status).toBe(403);
     expect((await auditor.post("/api/v1/tickets").send({ type: "install", details: "x" })).status).toBe(403);
-    expect((await auditor.get("/api/v1/menu-badges")).body.data).toEqual({});
+    expect((await auditor.get("/api/v1/menu-badges")).body.data).toEqual({ "/messages": 0 }); // ไม่มีงานรอทำ — มีแค่ข้อความที่ยังไม่อ่าน
     // เรื่องของตัวเองยังทำได้
     expect((await auditor.post("/api/v1/auth/logout")).status).not.toBe(403);
   });

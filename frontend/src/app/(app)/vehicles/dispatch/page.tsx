@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { CheckCircleIcon } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
+import { ItemBadge } from "@/components/shell/menu-badges";
 import { FlashToast } from "@/components/toast";
 import { card } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
@@ -18,15 +19,19 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("vehicle.dispatch.title") };
 }
 
-const TABS = ["pending", "upcoming"] as const;
+const TABS = ["pending", "upcoming", "overdue"] as const;
 const TAB_CLS = (active: boolean) =>
   `whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-colors ${active ? "bg-surface text-ink shadow-sm ring-1 ring-line" : "text-muted hover:text-ink"}`;
 
-/** จัดคิวรถ (vehicle.dispatch) — รออนุมัติ (กดเข้าหน้าอนุมัติ: เห็นคิวรถทั้งวัน เปลี่ยนรถ อนุมัติ/ไม่อนุมัติ) / อนุมัติแล้วที่กำลังจะถึง (เปลี่ยนรถได้) */
+/**
+ * จัดคิวรถ (vehicle.dispatch) — รออนุมัติ (กดเข้าหน้าอนุมัติ: เห็นคิวรถทั้งวัน เปลี่ยนรถ อนุมัติ/ไม่อนุมัติ) / อนุมัติแล้วที่กำลังจะถึง (เปลี่ยนรถได้)
+ * / เลยกำหนดคืนรถ (คืนรถแทนผู้จองได้) — ตัวเลขที่แท็บ = menu-badges `/vehicles/dispatch?status=…`
+ */
 export default async function VehicleDispatchPage({ searchParams }: PageProps<"/vehicles/dispatch">) {
   const user = await getCurrentUser();
-  if (!has(user, "vehicle.dispatch")) redirect("/vehicles");
   const sp = await searchParams;
+  // แจ้งเตือนเลยกำหนดคืนรถใช้ลิงก์เดียวกันทั้งผู้จองและผู้จัดคิว — ผู้จองไปการจองของฉัน (แท็บผ่านไปแล้ว)
+  if (!has(user, "vehicle.dispatch")) redirect(sp.status === "overdue" ? "/vehicles/mine?status=past" : "/vehicles");
   const status = TABS.find((s) => s === sp.status) ?? "pending";
   const today = localToday();
   const [{ t }, items, vehicles, busy] = await Promise.all([
@@ -45,6 +50,7 @@ export default async function VehicleDispatchPage({ searchParams }: PageProps<"/
         {TABS.map((s) => (
           <Link key={s} href={`/vehicles/dispatch?status=${s}`} aria-current={s === status ? "page" : undefined} className={`cursor-pointer ${TAB_CLS(s === status)}`}>
             {t(`vehicle.dispatch.tabs.${s}`)}
+            {s !== "upcoming" && <ItemBadge href={`/vehicles/dispatch?status=${s}`} />}
           </Link>
         ))}
       </nav>

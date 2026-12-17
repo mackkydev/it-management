@@ -18,12 +18,12 @@ const refresh = () => {
 
 /* ---------------------------------------------------------------- การจอง */
 
-/** การจองที่ยืนยันแล้วที่คาบเกี่ยวช่วงวัน (เปลี่ยนเดือน / ตรวจรถว่างในฟอร์ม) — ช่วงไม่เกิน 62 วัน */
-export async function loadVehicleBookings(from: string, to: string): Promise<VehicleBooking[]> {
+/** การจองที่ยืนยันแล้วที่คาบเกี่ยวช่วงวัน (เปลี่ยนเดือน / ตรวจรถว่างในฟอร์ม) — ช่วงไม่เกิน 62 วัน; overdue = รวมที่เลยกำหนดคืนรถ (ปฏิทินเดือน) */
+export async function loadVehicleBookings(from: string, to: string, overdue = false): Promise<VehicleBooking[]> {
   if (!DATE_RE.test(from) || !DATE_RE.test(to)) return [];
   try {
     const branch = await selectedBranch("vehicle");
-    return (await apiFetch<{ data: VehicleBooking[] }>(`/vehicle-bookings?${new URLSearchParams({ from, to, ...branchQuery(branch) })}`)).data;
+    return (await apiFetch<{ data: VehicleBooking[] }>(`/vehicle-bookings?${new URLSearchParams({ from, to, ...branchQuery(branch), ...(overdue ? { include_overdue: "1" } : {}) })}`)).data;
   } catch (e) {
     if (e instanceof ApiError) return [];
     throw e;
@@ -120,6 +120,19 @@ export async function rejectVehicleBooking(id: string, reason: string): Promise<
     await apiFetch(`/vehicle-bookings/${id}/reject`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) });
     refresh();
     return { ok: true, message: t("vehicle.approval.rejectedDone") };
+  } catch (e) {
+    return toActionResult(e);
+  }
+}
+
+/** คืนรถ — เลขไมล์สิ้นสุด (บังคับ, ไม่น้อยกว่าเลขไมล์เริ่มต้น) */
+export async function returnVehicle(id: string, end: string): Promise<BookingResult> {
+  const { t } = await getI18n();
+  if (!UUID_RE.test(id)) return { message: t("common.saveFailed") };
+  try {
+    const res = await apiFetch<{ data: VehicleBooking }>(`/vehicle-bookings/${id}/return`, { method: "POST", body: JSON.stringify({ end_mileage: num(end) }) });
+    refresh();
+    return { ok: true, booking: res.data, message: t("vehicle.mileage.returnedDone") };
   } catch (e) {
     return toActionResult(e);
   }

@@ -186,6 +186,14 @@ export default async function TicketDetailPage({ params, searchParams }: PagePro
           </Link>
         </p>
       )}
+      {/* ใบงานที่เปิดจากใบคำขอสิทธิ์พนักงานใหม่ (FM-HRM-03) */}
+      {tk.onboarding && (
+        <p role="status" className={alert.info}>
+          <Link href={`/onboarding/${tk.onboarding.id}`} className="cursor-pointer font-medium underline-offset-2 hover:underline">
+            {t("tickets.detail.fromOnboarding", { no: tk.onboarding.doc_no })}
+          </Link>
+        </p>
+      )}
       <div className="flex items-center justify-between print:hidden">
         <Link href="/tickets" className="inline-flex cursor-pointer items-center gap-1 text-sm text-muted hover:text-ink">
           <LinkPendingIcon icon={<ChevronLeftIcon width={15} height={15} />} size={15} />

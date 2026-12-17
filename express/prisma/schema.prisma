@@ -407,6 +407,7 @@ model branches {
   vehicle_drivers                                          vehicle_drivers[]
   vehicle_transfers_from                                   vehicle_transfers[]     @relation("vehicle_transfer_from")
   vehicle_transfers_to                                     vehicle_transfers[]     @relation("vehicle_transfer_to")
+  onboarding_requests                                      onboarding_requests[]
 
   @@index([is_active, sort_order], map: "branches_is_active_sort_order_index")
   @@index([holiday_calendar_id], map: "branches_holiday_calendar_id_index")
@@ -697,6 +698,7 @@ model it_tickets {
   users_it_tickets_requester_idTousers users                      @relation("it_tickets_requester_idTousers", fields: [requester_id], references: [id], onUpdate: Restrict, map: "it_tickets_requester_id_foreign")
   calendar_events                      calendar_events?
   vpn_loans                            vpn_loans[]
+  onboarding_requests                  onboarding_requests[]
 
   @@index([approver_id, status], map: "it_tickets_approver_id_status_index")
   @@index([asset_id], map: "it_tickets_asset_id_index")
@@ -752,6 +754,7 @@ model kpi_entries {
   completed_date DateTime?   @db.Date
   users          users       @relation(fields: [user_id], references: [id], onDelete: Cascade, map: "kpi_entries_user_id_foreign")
   it_tickets     it_tickets? @relation(fields: [ticket_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "kpi_entries_ticket_id_foreign")
+  onboarding_requests onboarding_requests[]
 
   @@unique([ticket_id, user_id, work_date], map: "kpi_entries_ticket_user_day_unique")
   @@index([user_id, work_date], map: "kpi_entries_user_id_work_date_index")
@@ -864,6 +867,13 @@ model users {
   knowledge_articles_created                               knowledge_articles[]       @relation("knowledge_articles_created_by")
   knowledge_articles_updated                               knowledge_articles[]       @relation("knowledge_articles_updated_by")
   knowledge_files                                          knowledge_files[]
+  onboarding_requests_created                              onboarding_requests[]      @relation("onboarding_requests_created_by")
+  onboarding_requests_updated                              onboarding_requests[]      @relation("onboarding_requests_updated_by")
+  onboarding_requests_sent                                 onboarding_requests[]      @relation("onboarding_requests_sent_by")
+  onboarding_requests_assigned                             onboarding_requests[]      @relation("onboarding_requests_assignee")
+  onboarding_requests_created_user                         onboarding_requests[]      @relation("onboarding_requests_created_user")
+  messages_sent                                            messages[]                 @relation("messages_sender")
+  message_recipients                                       message_recipients[]       @relation("message_recipients_user")
   licenses_cancelled                                       licenses[]                 @relation("licenses_cancelled_byTousers")
   licenses_created                                         licenses[]                 @relation("licenses_created_byTousers")
   licenses_updated                                         licenses[]                 @relation("licenses_updated_byTousers")
@@ -1542,6 +1552,10 @@ model vehicle_bookings {
   needs_driver           Boolean                  @default(false)
   driver_id              BigInt?
   cancel_reason          String?                  @db.VarChar(1000)
+  /// คืนรถ = บันทึกเลขไมล์สิ้นสุด (returned_at) — อนุมัติแล้ว + เลยเวลาสิ้นสุด + ยังไม่คืน = เลยกำหนดคืนรถ (แจ้งเตือนวันละครั้ง overdue_notified_on)
+  returned_at            DateTime?                @db.DateTime(0)
+  returned_by            BigInt?
+  overdue_notified_on    DateTime?                @db.Date
   branches               branches?                @relation(fields: [branch_id], references: [id], onUpdate: Restrict, map: "vehicle_bookings_branch_id_foreign")
   vehicle_drivers        vehicle_drivers?         @relation(fields: [driver_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "vehicle_bookings_driver_id_foreign")
   vehicles               vehicles?                @relation(fields: [vehicle_id], references: [id], onUpdate: Restrict, map: "vehicle_bookings_vehicle_id_foreign")
@@ -1553,6 +1567,7 @@ model vehicle_bookings {
   @@index([user_id], map: "vehicle_bookings_user_id_index")
   @@index([branch_id], map: "vehicle_bookings_branch_id_index")
   @@index([driver_id, start_on, end_on], map: "vehicle_bookings_driver_id_start_on_end_on_index")
+  @@index([status, returned_at, end_on], map: "vehicle_bookings_status_returned_at_end_on_index")
 }
 
 /// รายการเพิ่มเติมที่ขอ (ชื่อจาก dropdown_options list vehicle_extra เช่น น้ำมันเต็มถัง / Easy Pass)
@@ -2159,4 +2174,105 @@ model knowledge_files {
 
   @@index([article_id], map: "knowledge_files_article_id_index")
   @@index([uploaded_by], map: "knowledge_files_uploaded_by_index")
+}
+
+/// ข้อความถึงผู้ใช้ (เมนู ข้อความ /messages) — thread_id = ข้อความแรกของเรื่อง (NULL = ข้อความแรกเอง), ตอบกลับ = แถวใหม่ที่ thread_id ชี้ข้อความแรก
+/// audience = ผู้รับที่ผู้ส่งเลือก (รายคน / แผนก / ฝ่าย / สาขา / กลุ่มสิทธิ์) ไว้แสดงผล — ผู้รับจริงอยู่ที่ message_recipients
+model messages {
+  id                BigInt               @id @default(autoincrement())
+  uuid              String               @unique(map: "messages_uuid_unique") @db.Char(36)
+  thread_id         BigInt?
+  sender_id         BigInt?
+  subject           String?              @db.VarChar(200)
+  body              String               @db.Text
+  audience          Json?
+  recipient_count   Int                  @default(0)
+  /// ผู้ส่งลบเรื่องออกจากกล่องข้อความที่ส่งแล้วของตัวเอง (ผู้รับยังเห็น)
+  sender_deleted_at DateTime?            @db.DateTime(0)
+  created_at        DateTime?            @db.DateTime(0)
+  updated_at        DateTime?            @db.DateTime(0)
+  thread            messages?            @relation("message_thread", fields: [thread_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "messages_thread_id_foreign")
+  replies           messages[]           @relation("message_thread")
+  sender            users?               @relation("messages_sender", fields: [sender_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "messages_sender_id_foreign")
+  recipients        message_recipients[]
+
+  @@index([thread_id], map: "messages_thread_id_index")
+  @@index([sender_id, sender_deleted_at], map: "messages_sender_id_sender_deleted_at_index")
+}
+
+/// ผู้รับข้อความ 1 แถวต่อคน — read_at = เปิดอ่านแล้ว, deleted_at = ลบออกจากกล่องข้อความเข้าของคนนั้น
+model message_recipients {
+  id         BigInt    @id @default(autoincrement())
+  message_id BigInt
+  user_id    BigInt
+  read_at    DateTime? @db.DateTime(0)
+  deleted_at DateTime? @db.DateTime(0)
+  created_at DateTime? @db.DateTime(0)
+  message    messages  @relation(fields: [message_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "message_recipients_message_id_foreign")
+  user       users     @relation("message_recipients_user", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "message_recipients_user_id_foreign")
+
+  @@unique([message_id, user_id], map: "message_recipients_message_id_user_id_unique")
+  @@index([user_id, deleted_at, read_at], map: "message_recipients_user_id_deleted_at_read_at_index")
+}
+
+/// สิทธิ์พนักงานใหม่ — ใบคำขออุปกรณ์สำนักงานและสิทธิ์การเข้าถึงข้อมูลในระบบ (แบบฟอร์ม FM-HRM-03) เลขที่ FM-HRM-03-YYYY-NNNNN
+/// access = ช่องติ๊กข้อ 2 (+ อื่นๆ / โปรแกรมสำเร็จรูป 3 ช่อง), items = ตารางข้อ 3 (แถวที่ผู้ใช้เพิ่ม), *_signed_on = วันที่ช่องลงนาม
+model onboarding_requests {
+  id                 BigInt      @id @default(autoincrement())
+  doc_no             String      @db.VarChar(40)
+  /// submitted (รอฝ่ายบุคคล) / sent_to_it (ส่งฝ่าย IT แล้ว) / completed (ฝ่ายบุคคลรับงาน)
+  status             String      @default("submitted") @db.VarChar(20)
+  employee_name      String      @db.VarChar(200)
+  employee_name_en   String?     @db.VarChar(200)
+  position           String?     @db.VarChar(150)
+  department         String?     @db.VarChar(150)
+  branch_id          BigInt?
+  phone              String?     @db.VarChar(50)
+  work_start_date    DateTime?   @db.Date
+  access             Json
+  items              Json
+  it_signed_on       DateTime?   @db.Date
+  dept_signed_on     DateTime?   @db.Date
+  hr_signed_on       DateTime?   @db.Date
+  receiver_signed_on DateTime?   @db.Date
+  /// ใบแจ้งงาน (เพิ่มสิทธิ์) ที่เปิดให้ฝ่าย IT — ฝ่าย IT รับงาน / บันทึกผล / แจ้งกลับผ่านคิวงานเดิม
+  ticket_id          BigInt?
+  sent_by            BigInt?
+  sent_at            DateTime?   @db.DateTime(0)
+  completed_at       DateTime?   @db.DateTime(0)
+  /// ฝ่าย IT ทำงานในหน้าใบคำขอ (ไม่เปิดใบแจ้งงาน): ผู้รับงาน / เวลา / แถวข้อมูลบัญชี (JSON เข้ารหัส APP_KEY) / รหัสเปิดดู (bcrypt)
+  assignee_id        BigInt?
+  accepted_at        DateTime?   @db.DateTime(0)
+  it_done_at         DateTime?   @db.DateTime(0)
+  credentials        String?     @db.Text
+  view_password      String?     @db.VarChar(255)
+  view_failures      Int         @default(0)
+  view_locked_until  DateTime?   @db.DateTime(0)
+  created_user_id    BigInt?
+  kpi_entry_id       BigInt?
+  created_by         BigInt?
+  updated_by         BigInt?
+  created_at         DateTime?   @db.DateTime(0)
+  updated_at         DateTime?   @db.DateTime(0)
+  deleted_at         DateTime?   @db.DateTime(0)
+  ticket             it_tickets? @relation(fields: [ticket_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "onboarding_requests_ticket_id_foreign")
+  branch             branches?   @relation(fields: [branch_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "onboarding_requests_branch_id_foreign")
+  assignee           users?      @relation("onboarding_requests_assignee", fields: [assignee_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "onboarding_requests_assignee_id_foreign")
+  created_user       users?      @relation("onboarding_requests_created_user", fields: [created_user_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "onboarding_requests_created_user_id_foreign")
+  kpi_entry          kpi_entries? @relation(fields: [kpi_entry_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "onboarding_requests_kpi_entry_id_foreign")
+  sender             users?      @relation("onboarding_requests_sent_by", fields: [sent_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "onboarding_requests_sent_by_foreign")
+  creator            users?      @relation("onboarding_requests_created_by", fields: [created_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "onboarding_requests_created_by_foreign")
+  updater            users?      @relation("onboarding_requests_updated_by", fields: [updated_by], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "onboarding_requests_updated_by_foreign")
+
+  @@unique([doc_no], map: "onboarding_requests_doc_no_unique")
+  @@index([deleted_at, created_at], map: "onboarding_requests_deleted_at_created_at_index")
+  @@index([branch_id], map: "onboarding_requests_branch_id_index")
+  @@index([ticket_id], map: "onboarding_requests_ticket_id_index")
+  @@index([status, deleted_at], map: "onboarding_requests_status_index")
+  @@index([sent_by], map: "onboarding_requests_sent_by_index")
+  @@index([assignee_id], map: "onboarding_requests_assignee_id_index")
+  @@index([created_user_id], map: "onboarding_requests_created_user_id_index")
+  @@index([kpi_entry_id], map: "onboarding_requests_kpi_entry_id_index")
+  @@index([created_by], map: "onboarding_requests_created_by_index")
+  @@index([updated_by], map: "onboarding_requests_updated_by_index")
 }

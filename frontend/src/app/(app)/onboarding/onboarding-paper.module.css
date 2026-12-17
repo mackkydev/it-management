@@ -1,0 +1,163 @@
+/*
+ * ใบคำขออุปกรณ์สำนักงานและสิทธิ์การเข้าถึงข้อมูลในระบบ (FM-HRM-03) — A4 แนวตั้ง หน้าเดียว
+ * ตำแหน่งทุกส่วนเป็น มม. วัดจากแบบฟอร์มกระดาษต้นฉบับ (สแกน 300 dpi) — วางแบบ absolute ให้ตรงต้นฉบับ
+ * เอกสารพิมพ์เป็นขาวดำเสมอ → ใช้สีดำ/ขาวตรงๆ (ไม่ใช้ token ธีม) และหน่วย pt/มม. (ไม่ขยายตามขนาดตัวอักษรของผู้ใช้)
+ */
+.sheet {
+  position: relative;
+  width: 210mm;
+  height: 297mm;
+  box-sizing: border-box;
+  background: #fff;
+  color: #000;
+  /* Angsana New (ฟอนต์ระบบ Windows) เหมือนต้นฉบับ — ไม่ฝังไฟล์ฟอนต์ของ Microsoft ในระบบ */
+  font-family: "Angsana New", "AngsanaUPC", "TH Sarabun New", serif;
+  font-size: 13.3pt;
+  line-height: 1;
+  overflow: hidden;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.abs {
+  position: absolute;
+  white-space: nowrap;
+}
+/* ข้อความที่วางตามเส้นกึ่งกลางแนวตั้ง (top = กึ่งกลางบรรทัดในต้นฉบับ) */
+.mid {
+  position: absolute;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+.center {
+  text-align: center;
+}
+.bold {
+  font-weight: 700;
+}
+
+/* หัวบริษัท */
+.logo {
+  position: absolute;
+  left: 17.4mm;
+  top: 12.3mm;
+  width: 21.5mm;
+  height: 11mm;
+}
+.nameTh {
+  font-size: 13.6pt;
+  font-weight: 700;
+}
+.nameEn {
+  font-family: "Times New Roman", Times, serif;
+  font-size: 8.6pt;
+  font-weight: 700;
+}
+
+/* เส้นคั่นเต็มความกว้าง */
+.rule {
+  position: absolute;
+  left: 14mm;
+  width: 178mm;
+  border-top: 0.45mm solid #000;
+}
+.title {
+  font-size: 15.2pt;
+  font-weight: 700;
+}
+
+/* ช่องกรอกบนเส้นทึบ (ข้อ 1 / อื่นๆ / โปรแกรมสำเร็จรูป) — ค่าวางกลางเส้น */
+.line {
+  position: absolute;
+  border-bottom: 0.25mm solid #000;
+  text-align: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+.lineLeft {
+  text-align: left;
+  padding-left: 2mm;
+}
+
+/* ช่องติ๊ก — กรอบมีเงาขวา/ล่างแบบต้นฉบับ */
+.box {
+  position: absolute;
+  width: 3.4mm;
+  height: 3.4mm;
+  border: 0.3mm solid #000;
+  box-shadow: 0.45mm 0.45mm 0 #000;
+  box-sizing: border-box;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Segoe UI Symbol", "DejaVu Sans", sans-serif;
+  font-size: 9pt;
+  line-height: 1;
+}
+
+/* ช่องลงนาม: เส้นทึบ + ชื่อฝ่าย + วันที่ ......../......../......... */
+.signLine {
+  position: absolute;
+  border-top: 0.35mm solid #000;
+}
+.dots {
+  position: absolute;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+.dotsValue {
+  position: absolute;
+  bottom: 1.6mm;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* ตารางข้อ 3 — ตำแหน่งเส้นตามต้นฉบับ */
+.table {
+  position: absolute;
+  left: 22.9mm;
+  top: 137.3mm;
+  width: 168.9mm;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.table th,
+.table td {
+  border: 0.35mm solid #000;
+  padding: 0 1mm;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: center;
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+.table th {
+  font-weight: 700;
+}
+.small {
+  font-size: 10.5pt;
+  line-height: 1.15;
+}
+.table th.small {
+  padding: 0;
+  letter-spacing: -0.1mm;
+}
+.cellLeft {
+  text-align: left !important;
+  padding-left: 1.5mm !important;
+}
+.cellRight {
+  text-align: right !important;
+  padding-right: 1.5mm !important;
+}
+.tick {
+  font-family: "Segoe UI Symbol", "DejaVu Sans", sans-serif;
+  font-size: 11pt;
+}
+
+.footer {
+  font-size: 10.5pt;
+}

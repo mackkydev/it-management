@@ -22,6 +22,7 @@ import { PrefsControls } from "./prefs-controls";
 import { RouteGuard } from "./route-guard";
 import { SidebarNav } from "./sidebar-nav";
 import { Avatar, LogoutButton, UserLabel } from "./user-bits";
+import { MessageEnvelope } from "./message-envelope";
 
 /**
  * ปิด dropdown เมื่อคลิกนอกกรอบ หรือกด Escape
@@ -286,19 +287,23 @@ function SidebarFooter({ user, onNavigate, settings = "inline" }: { user: User; 
           <AccountActions key={open ? "open" : "closed"} onNavigate={onNavigate} settings={settings} />
         </div>
       </Collapse>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={menuId}
-        aria-label={t("nav.accountMenu")}
-        onClick={() => setOpen((o) => !o)}
-        className={`flex w-full cursor-pointer items-center gap-3 rounded-xl p-2 transition-colors hover:bg-subtle ${open ? "bg-subtle" : ""}`}
-      >
-        <Avatar user={user} />
-        <UserLabel user={user} />
-        {/* ชี้ขึ้นตอนปิด (เมนูจะขยายขึ้นด้านบน) */}
-        <ChevronDownIcon width={15} height={15} className={`ml-auto shrink-0 text-faint transition-transform ${open ? "" : "rotate-180"}`} />
-      </button>
+      <div className="relative">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={menuId}
+          aria-label={t("nav.accountMenu")}
+          onClick={() => setOpen((o) => !o)}
+          className={`flex w-full cursor-pointer items-center gap-3 rounded-xl p-2 transition-colors hover:bg-subtle ${open ? "bg-subtle" : ""}`}
+        >
+          <Avatar user={user} />
+          <UserLabel user={user} />
+          {/* ชี้ขึ้นตอนปิด (เมนูจะขยายขึ้นด้านบน) */}
+          <ChevronDownIcon width={15} height={15} className={`ml-auto shrink-0 text-faint transition-transform ${open ? "" : "rotate-180"}`} />
+        </button>
+        {/* ข้อความใหม่: ซองจดหมายเด้งบนมุมขวาของรูปผู้ใช้ ทับต้นชื่อ */}
+        <MessageEnvelope className="-top-2 left-7" />
+      </div>
     </div>
   );
 }
@@ -353,7 +358,8 @@ function CollapsedFooter({ user }: { user: User }) {
   useDismiss(ref, open, () => setOpen(false));
 
   return (
-    <div ref={ref} className="flex justify-center">
+    <div ref={ref} className="relative flex justify-center">
+      <MessageEnvelope className="-top-3 left-1/2" />
       <Tooltip label={`${user.name} · ${t(`roles.${user.role}`)}`} disabled={open}>
         <button
           type="button"
@@ -489,9 +495,12 @@ function MobileBar({ onOpen, user }: { onOpen: () => void; user: User }) {
       <Logo />
       <div className="flex items-center gap-1">
         <NotificationBell />
-        <Link href="/profile" aria-label={t("nav.profile")} className="cursor-pointer">
-          <Avatar user={user} size="sm" />
-        </Link>
+        <span className="relative">
+          <Link href="/profile" aria-label={t("nav.profile")} className="cursor-pointer">
+            <Avatar user={user} size="sm" />
+          </Link>
+          <MessageEnvelope className="-right-3 -top-2.5" />
+        </span>
       </div>
     </header>
   );
@@ -588,6 +597,7 @@ function AvatarMenu({ user }: { user: User }) {
 
   return (
     <div ref={ref} className="relative">
+      <MessageEnvelope className="-top-2.5 left-5" />
       <button
         type="button"
         aria-expanded={open}

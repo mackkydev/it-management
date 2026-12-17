@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { assignVehicle, cancelVehicleBooking, deleteVehicleBooking, saveMileage } from "@/app/actions/vehicles";
+import { assignVehicle, cancelVehicleBooking, deleteVehicleBooking, returnVehicle, saveMileage } from "@/app/actions/vehicles";
 import { AppSelect } from "@/components/app-select";
 import { useAlert, useConfirm } from "@/components/dialog-provider";
-import { CarIcon, GaugeIcon, PencilIcon, SaveIcon, SpinnerIcon, TrashIcon, XIcon } from "@/components/icons";
+import { CarIcon, CheckCircleIcon, GaugeIcon, PencilIcon, SaveIcon, SpinnerIcon, TrashIcon, XIcon } from "@/components/icons";
 import { btn, card, input, inputError, tone as toneCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import type { Tone } from "@/lib/booking";
@@ -13,7 +13,7 @@ import type { Vehicle, VehicleBooking } from "@/lib/types";
 import { periodText } from "./vehicle-utils";
 
 /**
- * รายละเอียดการจองรถ (กล่องลอย) — แก้ไข / ยกเลิก / ลบ (เจ้าของหรือผู้จัดคิว), บันทึกเลขไมล์ (มีรถแล้ว),
+ * รายละเอียดการจองรถ (กล่องลอย) — แก้ไข / ยกเลิก / ลบ (เจ้าของหรือผู้จัดคิว), คืนรถ = กรอกเลขไมล์สิ้นสุด (บังคับ) / ผู้จัดคิวแก้เลขไมล์หลังคืน,
  * เลือกรถ (ผู้จัดคิวรถ — ส่ง vehicles มาเมื่อมีสิทธิ์)
  */
 export function VehicleDialog({
@@ -35,7 +35,7 @@ export function VehicleDialog({
   const [b, setB] = useState(initial);
   const [pending, start] = useTransition();
   // เลขไมล์เริ่มต้น = เลขไมล์ล่าสุดของคัน (ยังไม่บันทึก) / ค่าที่บันทึกไว้ (บันทึกแล้ว) — อ่านอย่างเดียว
-  const startOf = (x: VehicleBooking) => (x.end_mileage === null ? (x.vehicle?.mileage ?? x.start_mileage) : x.start_mileage);
+  const startOf = (x: VehicleBooking) => (x.returned_at === null ? (x.vehicle?.mileage ?? x.start_mileage) : x.start_mileage);
   const [mileage, setMileage] = useState({ start: startOf(b)?.toString() ?? "", end: b.end_mileage?.toString() ?? "" });
   const [mileageError, setMileageError] = useState("");
   const [vehicleId, setVehicleId] = useState(b.vehicle ? String(b.vehicle.id) : "");
@@ -61,11 +61,13 @@ export function VehicleDialog({
       onClose();
     });
   };
-  const recordMileage = () => {
+  // คืนรถ (ยังไม่คืน — เลขไมล์สิ้นสุดบังคับ) / ผู้จัดคิวแก้เลขไมล์หลังคืนแล้ว
+  const recordMileage = async () => {
     if (!mileage.end) return setMileageError(t("vehicle.mileage.endRequired"));
     if (mileage.start && Number(mileage.end) < Number(mileage.start)) return setMileageError(t("vehicle.form.validate.mileage"));
+    if (b.can_return && !(await confirm(t("vehicle.mileage.confirmReturn", { km: fmt.number(Number(mileage.end)) }), { danger: false }))) return;
     start(async () => {
-      const res = await saveMileage(b.id, mileage.start, mileage.end);
+      const res = b.can_return ? await returnVehicle(b.id, mileage.end) : await saveMileage(b.id, mileage.start, mileage.end);
       if (res.booking) {
         setB(res.booking);
         setMileageError("");
@@ -121,6 +123,8 @@ export function VehicleDialog({
             )}
           </div>
         )}
+        {/* เลยกำหนดคืนรถ (อนุมัติแล้ว + เลยเวลาสิ้นสุด + ยังไม่คืน) */}
+        {b.is_overdue && <p className={`rounded-xl px-3 py-2 text-xs font-semibold ${toneCls.danger.badge}`}>{t("vehicle.mileage.overdueNote")}</p>}
         {b.status === "rejected" && (
           <p className={`rounded-xl px-3 py-2 text-xs ${toneCls.danger.badge}`}>{t("vehicle.approval.rejectedNote", { reason: b.reject_reason ?? "-" })}</p>
         )}
@@ -143,6 +147,7 @@ export function VehicleDialog({
                 ? t("vehicle.detail.mileageRange", { start: km(b.start_mileage), end: km(b.end_mileage), distance: km(b.end_mileage - b.start_mileage) })
                 : `${km(b.start_mileage)} → ${km(b.end_mileage)}`,
             )}
+          {b.returned_at && row(t("vehicle.mileage.returnedAt"), [fmt.dateTime(b.returned_at), b.returned_by].filter(Boolean).join(" · "))}
           {b.assigned_by && row(t("vehicle.detail.assignedBy"), b.assigned_by)}
           {b.approved_by && row(t("vehicle.approval.approvedBy"), b.approved_by)}
           {b.cancel_reason && row(t("vehicle.approval.cancelReason"), <span className="whitespace-pre-line">{b.cancel_reason}</span>)}
@@ -172,13 +177,14 @@ export function VehicleDialog({
           </div>
         )}
 
-        {/* บันทึกเลขไมล์ (ระหว่าง / หลังใช้งาน) — ผู้จองบันทึกได้ครั้งเดียว, บันทึกแล้วแสดงแบบอ่านอย่างเดียว */}
-        {(b.can_mileage || (b.status === "confirmed" && b.end_mileage !== null)) && (
-          <div className={`space-y-1.5 rounded-xl p-3 ${b.mileage_due ? `animate-pulse ring-2 ${toneCls.warning.badge}` : "bg-subtle/60"}`}>
+        {/* คืนรถ = กรอกเลขไมล์สิ้นสุด (บังคับ) — คืนแล้วแสดงแบบอ่านอย่างเดียว (ผู้จัดคิวแก้ได้) */}
+        {(b.can_mileage || b.can_return || (b.status === "confirmed" && b.end_mileage !== null)) && (
+          <div className={`space-y-1.5 rounded-xl p-3 ${b.is_overdue ? `ring-2 ${toneCls.danger.badge}` : b.mileage_due ? `animate-pulse ring-2 ${toneCls.warning.badge}` : "bg-subtle/60"}`}>
             <p className="flex items-center gap-1.5 text-xs font-medium text-muted">
               <GaugeIcon width={14} height={14} />
-              {t("vehicle.mileage.title")}
-              {b.mileage_due && <span className="font-semibold">· {t("vehicle.mileage.due")}</span>}
+              {t(b.can_return ? "vehicle.mileage.returnTitle" : "vehicle.mileage.title")}
+              {b.returned_at && <span className="font-semibold">· {t("vehicle.mileage.returned")}</span>}
+              {b.is_overdue ? <span className="font-semibold">· {t("vehicle.mileage.overdue")}</span> : b.mileage_due && <span className="font-semibold">· {t("vehicle.mileage.notReturned")}</span>}
             </p>
             <div className="flex flex-wrap items-end gap-2">
               <label className="min-w-0 flex-1 text-xs">
@@ -192,19 +198,19 @@ export function VehicleDialog({
                   min={0}
                   inputMode="numeric"
                   value={mileage.end}
-                  disabled={!b.can_mileage}
+                  disabled={!b.can_mileage && !b.can_return}
                   onChange={(e) => (setMileage({ ...mileage, end: e.target.value }), setMileageError(""))}
                   className={`${input} ${mileageError ? inputError : ""} disabled:cursor-not-allowed disabled:opacity-60`}
                 />
               </label>
-              {b.can_mileage && (
+              {(b.can_mileage || b.can_return) && (
                 <button type="button" disabled={pending} onClick={recordMileage} className={`${btn.primary} ${btn.sm} mb-0.5 disabled:cursor-not-allowed`}>
-                  {pending ? <SpinnerIcon width={14} height={14} /> : <SaveIcon width={14} height={14} />}
-                  {t("common.save")}
+                  {pending ? <SpinnerIcon width={14} height={14} /> : b.can_return ? <CheckCircleIcon width={14} height={14} /> : <SaveIcon width={14} height={14} />}
+                  {t(b.can_return ? "vehicle.mileage.returnButton" : "common.save")}
                 </button>
               )}
             </div>
-            <p className="text-xs text-muted">{t(b.can_mileage ? "vehicle.mileage.onceHint" : "vehicle.mileage.recorded")}</p>
+            {!(b.can_mileage && !b.can_return) && <p className="text-xs text-muted">{t(b.can_return ? "vehicle.mileage.returnHint" : "vehicle.mileage.recorded")}</p>}
             {mileageError && <p className="text-xs font-medium text-red-500">{mileageError}</p>}
           </div>
         )}

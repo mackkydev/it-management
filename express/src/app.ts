@@ -16,6 +16,8 @@ import { itDataRoutes } from "./routes/it-data.js";
 import { kpiRoutes } from "./routes/kpi.js";
 import { otherPolicyRoutes } from "./routes/other-policies.js";
 import { knowledgeRoutes } from "./routes/knowledge.js";
+import { onboardingRoutes } from "./routes/onboarding.js";
+import { messageRoutes } from "./routes/messages.js";
 import { policyRoutes, publicPolicyRoutes } from "./routes/policy.js";
 import { policyVersionRoutes } from "./routes/policy-versions.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
@@ -57,7 +59,7 @@ export function createApp() {
   v1.use(loginRoutes, publicAnnouncementRoutes, publicPolicyRoutes, publicBrandingRoutes, publicCalendarRoutes);
   // ทุก endpoint ต่อจากนี้ต้อง login (auth:sanctum) + จำกัด 120 ครั้ง/นาที
   v1.use(auth, limits.api);
-  v1.use(authRoutes, assetRoutes, licenseRoutes, locationRoutes, userRoutes, itDataRoutes, ticketRoutes, kpiRoutes, approvalRouteRoutes, licenseInstallationRoutes, announcementRoutes, syncRoutes, apiConnectionRoutes, accessRoutes, orgUnitRoutes, contractCategoryRoutes, dropdownOptionRoutes, brandingRoutes, calendarRoutes, meetingRoutes, vehicleRoutes, zoomRoutes, vendorRoutes, repairOrderRoutes, fixedAssetRoutes, bookingScopeRoutes, loanRoutes, vpnLoanRoutes, policyRoutes, policyVersionRoutes, otherPolicyRoutes, knowledgeRoutes, dashboardRoutes);
+  v1.use(authRoutes, assetRoutes, licenseRoutes, locationRoutes, userRoutes, itDataRoutes, ticketRoutes, kpiRoutes, approvalRouteRoutes, licenseInstallationRoutes, announcementRoutes, syncRoutes, apiConnectionRoutes, accessRoutes, orgUnitRoutes, contractCategoryRoutes, dropdownOptionRoutes, brandingRoutes, calendarRoutes, meetingRoutes, vehicleRoutes, zoomRoutes, vendorRoutes, repairOrderRoutes, fixedAssetRoutes, bookingScopeRoutes, loanRoutes, vpnLoanRoutes, policyRoutes, policyVersionRoutes, otherPolicyRoutes, knowledgeRoutes, onboardingRoutes, messageRoutes, dashboardRoutes);
 
   app.use("/api/v1", v1);
   app.use(notFoundHandler);

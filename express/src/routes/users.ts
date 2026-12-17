@@ -281,6 +281,15 @@ function orgColumns(data: Record<string, unknown>) {
 }
 
 userRoutes.post("/users", async (req, res) => {
+  const id = await createUserFromInput(req);
+  res.status(201).json({ data: managed(await loadManaged(id), me(req).id) });
+});
+
+/**
+ * สร้างผู้ใช้จาก req.input (กติกาเดียวกับ POST /users: validate / ขอบเขตสาขา / กลุ่มงาน / audit / แจ้งเปลี่ยนสิทธิ์)
+ * — ใช้ซ้ำที่ปุ่ม "เพิ่มผู้ใช้ IT-System" ของใบคำขอสิทธิ์พนักงานใหม่ (validatedUser ตรวจ users.create ให้)
+ */
+export async function createUserFromInput(req: Request): Promise<number> {
   const data = await validatedUser(req, null);
   // ขอบเขตสาขาตัวเอง + ไม่ได้เลือกสาขา = สาขาของผู้เพิ่ม
   if (!("branch_id" in data) && (await scopeOf(me(req), "users.create")) === "branch") data.branch_id = me(req).branch_id;
@@ -309,8 +318,8 @@ userRoutes.post("/users", async (req, res) => {
     await audit(req, { action: "user.access_updated", subjectType: "user", subjectId: id, after: { role: data.role } });
     await notifyAccessChange(req, "user", { id, name: String(data.name) }, { role: data.role });
   }
-  res.status(201).json({ data: managed(await loadManaged(id), me(req).id) });
-});
+  return id;
+}
 
 /** ปิดใช้งาน หรือรีเซ็ตรหัสผ่าน → เพิกถอน token ทุกอุปกรณ์ของผู้ใช้นั้นทันที */
 async function updateUser(req: Request, res: import("express").Response) {

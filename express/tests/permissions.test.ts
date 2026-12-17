@@ -116,7 +116,7 @@ describe("permissions", () => {
     const res = await (await as(await makeUser())).get("/api/v1/ui-config");
     expect(res.body.data.role_permissions.admin).toEqual(expect.arrayContaining(["it_tickets.close", "kpi.use"]));
     expect(res.body.data.role_permissions.admin).not.toContain("kpi.view_all");
-    expect(res.body.data.role_permissions.viewer).toEqual(["locations.view", "signature.manage_own"]); // หน้าสถานที่ + ลายเซ็นของตัวเอง = ทุกกลุ่ม
+    expect(res.body.data.role_permissions.viewer).toEqual(["onboarding.create", "locations.view", "signature.manage_own", "messages.send"]); // หน้าสถานที่ + ส่งข้อความ + ลายเซ็นของตัวเอง + แจ้งขอพนักงานใหม่ = ทุกกลุ่ม
     expect(Object.keys(res.body.data.role_permissions).sort()).toEqual(["admin", "auditor", "division_manager", "executive", "manager", "super_admin", "viewer"]);
     expect(res.body.data.role_permissions.super_admin).toHaveLength(PERMISSIONS.length);
   });
